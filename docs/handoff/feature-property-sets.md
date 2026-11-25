@@ -1,4 +1,4 @@
 Branch `feature/property-sets` (2026-11-25).
 Changed: new `C3DPROPSET` (Features/PropertySets): KSIADC property sets imported from the template (C&E and P&M extended to pipes), old `00?_*` definitions deleted, attached by applies-to, filled from part-type rules (Uniclass, BOQ with NCRD plot boundary, NRM, engineering ID), construction IDs by programme segment, BOQ follow, check; xlsx reader; 72 unit tests (Codex wrote 70).
 Checked: `tests/drawing/psets-mv.scr` passes on a copy of `000203\...-460203.dwg` (MV): 141 parts filled with the right BOQ / Uniclass / IDs, re-run changes 0.
-Not done: the window (then Antigravity's design); IFC 4.3 export check (IFCINFRAEXPORT not installed on this PC); substations network (DSS/PSS/LC/VORTAC) has no Pr / BOQ / engineering item, waiting for the user; ICT drawing not run yet.
+Window `PropertySets` (ribbon Standards) merged 2026-11-25 after Codex review (4 findings fixed) and Antigravity wording; the window is not drawing-tested. Substations left out, IFC skipped (user). Not done: ICT drawing not run; user has not tried it.
