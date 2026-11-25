@@ -43,7 +43,7 @@ namespace C3DProTools.Features.PropertySets
             string arg = "";
             if (mode == "Files" || mode == "Assign" || mode == "Boq" || mode == "FillSelected")
             {
-                PromptResult ar = ed.GetString(new PromptStringOptions($"\n{mode}: ") { AllowSpaces = true });
+                PromptResult ar = ed.GetString(new PromptStringOptions(mode == "FillSelected" ? "\nPart names or network:NAME (Enter: the selected parts): " : $"\n{mode}: ") { AllowSpaces = true });
                 if (ar.Status != PromptStatus.OK) return;
                 arg = ar.StringResult.Trim().Trim('"');
             }
@@ -80,8 +80,17 @@ namespace C3DProTools.Features.PropertySets
                     // "name, name" (drawing tests) or the pick set: those parts, in any network, rules suggested where missing.
                     var names = arg.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
                     List<ObjectId> ids;
-                    using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
-                    { ids = PropertySetsOp.ReadParts(tr, doc.Database, null).Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase) || names.Contains("network:" + p.Network, StringComparer.OrdinalIgnoreCase)).Select(p => p.Id).ToList(); tr.Commit(); }
+                    if (names.Count == 0)
+                    {
+                        // No names: the parts you selected before the command (review finding).
+                        PromptSelectionResult pick = null;
+                        try { pick = doc.Editor.SelectImplied(); } catch (Autodesk.AutoCAD.Runtime.Exception) { }
+                        if (pick == null || pick.Status != PromptStatus.OK) throw new InvalidOperationException("select the parts first, or give their names");
+                        ids = pick.Value.GetObjectIds().ToList();
+                    }
+                    else
+                        using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
+                        { ids = PropertySetsOp.ReadParts(tr, doc.Database, null).Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase) || names.Contains("network:" + p.Network, StringComparer.OrdinalIgnoreCase)).Select(p => p.Id).ToList(); tr.Commit(); }
                     log.Append(PropertySetsOp.SuggestRules(doc.Database, s, src, ids));
                     PropertySetsOp.Save(doc, s);
                     log.Append(PropertySetsOp.Fill(doc, s, src, ids));

@@ -656,7 +656,14 @@ namespace C3DProTools.Features.PropertySets
                     DBObject o = tr.GetObject(p.Id, OpenMode.ForRead);
                     // WBS Code (Element Operations, structures) from the part's construction activities.
                     PropertySet desc = have.TryGetValue(Ksi.DescSet, out ObjectId dId) ? SetOf(tr, o, dId, OpenMode.ForRead) : null;
-                    if (desc != null) values[Ksi.WbsCode] = WbsOf(PsetLogic.SplitIds(Value(desc, Ksi.Construction)), src);
+                    // A rule field left empty never clears a value already on the part (review finding: a fresh suggestion
+                    // with no BOQ item must not wipe a BOQ code written before).
+                    foreach (string k in values.Keys.ToList()) if (values[k] == "") values[k] = null;
+                    if (desc != null)
+                    {
+                        List<string> cids = PsetLogic.SplitIds(Value(desc, Ksi.Construction));
+                        values[Ksi.WbsCode] = cids.Count == 0 ? "" : WbsOf(cids, src);   // no activities: no WBS (review finding)
+                    }
                     bool any = false, missing = false;
                     foreach (IGrouping<string, KeyValuePair<string, string>> g in values.Where(v => v.Value != null).GroupBy(v => Ksi.SetOf(v.Key)))
                     {
@@ -715,7 +722,7 @@ namespace C3DProTools.Features.PropertySets
                     List<string> ids = idsFor(p).ToList();
                     if (Write(ps, Ksi.Construction, PsetLogic.JoinIds(ids))) changed++; else same++;
                     // The WBS Code follows the construction activities (structures: Element Operations).
-                    string wbs = WbsOf(ids, src);
+                    string wbs = ids.Count == 0 ? "" : WbsOf(ids, src);
                     PropertySet ops = opsId.IsNull ? null : SetOf(tr, o, opsId, OpenMode.ForRead);
                     if (wbs != null && ops != null) Write(ops, Ksi.WbsCode, wbs);
                 }

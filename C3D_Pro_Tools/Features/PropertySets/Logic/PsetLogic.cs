@@ -341,7 +341,7 @@ namespace C3DProTools.Features.PropertySets
             string k = (key ?? "").ToUpperInvariant();
             if (k.StartsWith("STRUCTURE")) return k.Contains("MANHOLE") || k.Contains("CHAMBER") || k.Contains("PIT") || k.Contains("HANDHOLE") ? "Pr_65_70_11_21" : null;
             if (k.Contains("DUCT BANK") || k.Contains("DUCTBANK") || Regex.IsMatch(k, @"\d\s*X\s*\d")) return "Pr_65_70_11_25";
-            if (k.Contains("CONDUIT") || k.Contains("DUCT") || k.Contains("UPVC")) return "Pr_65_70_11_62";   // uPVC pipes of a cable network are its conduits
+            if (k.Contains("CONDUIT") || k.Contains("DUCT") || (k.Contains("UPVC") && (k.Contains("SS_70") || k.Contains("SS_75")))) return "Pr_65_70_11_62";   // uPVC pipes of a cable network are its conduits
             return null;
         }
 
