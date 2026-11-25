@@ -26,6 +26,8 @@ namespace C3DProTools.Features.Standards
         public static string Proposed(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
+            // AutoCAD's own internal names ("$0$EdgeColorOff", the per-viewport visual styles) have no drawing before the "$n$".
+            if (name.StartsWith("$", StringComparison.Ordinal)) return null;
             string rest = name;
             bool changed = false;
             MatchCollection bound = Bound.Matches(rest);
@@ -48,6 +50,11 @@ namespace C3DProTools.Features.Standards
             string result = Ksia + (own.Success ? own.Groups["rest"].Value : rest);
             return result.Equals(name, StringComparison.Ordinal) ? null : result;
         }
+
+        private static readonly Regex DrawingNumberAlone = new Regex(@"^[A-Z]{2}\d{11}[A-Z]-[A-Z]\d{5}-[A-Z]{3}-[A-Z]{2}-[A-Z]{3}-[A-Z]{2}-[A-Z]{2}-\d{6}(?:-[A-Z]\d+)?$", RegexOptions.CultureInvariant);
+
+        /// <summary>A name that is only a project drawing number (a block made from an xref drawing): nothing of it is left to keep.</summary>
+        public static bool IsDrawingName(string name) => !string.IsNullOrEmpty(name) && DrawingNumberAlone.IsMatch(name.Trim());
 
         /// <summary>The name of a bound xref layer ("drawing$0$layer") as XREF_[layer]; null when the layer is not one.</summary>
         public static string XrefLayerName(string layer)

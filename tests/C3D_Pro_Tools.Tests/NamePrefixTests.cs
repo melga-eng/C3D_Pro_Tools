@@ -23,8 +23,21 @@ namespace C3DProTools.Tests
         [InlineData("Health & Safety block")]
         [InlineData("CutSheetPlan")]
         [InlineData("JACKET")]                       // a word, not the JAC prefix
+        [InlineData("$0$EdgeColorOff")]              // AutoCAD's internal per-viewport visual styles (330 in TEST DRAWING)
         [InlineData("SW00650052000D-C00002-JCB-ZZ-DWG-EL-XX-462124")] // a drawing number alone (an xref): not renamed
         public void OtherNamesStay(string name) => Assert.Null(NamePrefix.Proposed(name));
+
+        [Theory]
+        [InlineData("AF00020136002D-C00002-JCB-ZZ-MOA-CE-XX-001015", true)]   // TEST DRAWING: an xref inserted as a block
+        [InlineData("SW00670060000D-C00002-JCB-ZZ-MOD-IC-XX-000501-N4", true)]
+        [InlineData("SW00650052000D-C00002-JCB-ZZ-DWG-EL-XX-462124 Legend", false)] // a name is left: KSIA_Legend
+        [InlineData("NCRD_ICT_CCTV-POLE", false)]
+        public void BlocksNamedAfterADrawing(string name, bool alone) => Assert.Equal(alone, NamePrefix.IsDrawingName(name));
+
+        [Theory]
+        [InlineData("JCB-TMP_DWG_Title_A1$0$CENTER", "KSIA_CENTER")]   // IFC 462124: bound linetypes
+        [InlineData("AF00020136002D-C00002-JCB-ZZ-MOA-CE-XX-001501$0$Standard", "KSIA_Standard")]
+        public void LinetypesAndStylesToo(string name, string expected) => Assert.Equal(expected, NamePrefix.Proposed(name));
 
         [Theory]
         [InlineData("NCRD_ICT Network_N2 (AGC Modified)$0$C-ANNO-DIM", "XREF_C-ANNO-DIM")]
