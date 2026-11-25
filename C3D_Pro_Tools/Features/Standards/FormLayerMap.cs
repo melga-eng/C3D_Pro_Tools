@@ -26,6 +26,13 @@ namespace C3DProTools.Features.Standards
         private readonly ComboBox _filter = ToolUi.Combo(260);
         private readonly System.Windows.Forms.Label _status = new System.Windows.Forms.Label { AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 9, 3, 3) };
         private List<string> _targets = new List<string>();
+        private readonly CheckBox _inBlocks = ToolUi.Check("Include objects inside blocks");
+        private Control _note;
+
+        private string NoteText() =>
+            (_inBlocks.Checked ? "Objects in model, on sheets and inside the drawing's own blocks move (xref blocks never). "
+                               : "Objects drawn in model and on sheets move; what is inside blocks stays. ") +
+            "Layers frozen in a viewport stay as they are. A layer emptied is deleted. Your choices are remembered for the next drawing. One UNDO.";
 
         public FormLayerMap(Document doc)
         {
@@ -77,6 +84,9 @@ namespace C3DProTools.Features.Standards
             head.Controls.Add(new System.Windows.Forms.Label { Text = "Show", AutoSize = true, Margin = new Padding(3, 9, 3, 3) });
             head.Controls.Add(_filter);
             head.Controls.Add(StyleUi.Secondary("Read again", (s, e) => Read()));
+            _inBlocks.Checked = LayerMap.IncludeBlocks();
+            _inBlocks.CheckedChanged += (s, e) => { LayerMap.SetIncludeBlocks(_inBlocks.Checked); _note.Text = NoteText(); Read(); };
+            head.Controls.Add(_inBlocks);
             head.Controls.Add(_status);
 
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(12, 10, 12, 6) };
@@ -91,8 +101,8 @@ namespace C3DProTools.Features.Standards
             var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8, 4, 8, 8), BackColor = StyleUi.Surface };
             footer.Controls.Add(close);
             footer.Controls.Add(apply);
-            footer.Controls.Add(ToolUi.Note("Objects drawn in model and on sheets move; what is inside blocks stays. Layers frozen in a viewport stay as they are. " +
-                                            "A layer emptied is deleted. Your choices are remembered for the next drawing. One UNDO."));
+            _note = ToolUi.Note(NoteText());
+            footer.Controls.Add(_note);
 
             Controls.Add(body);
             Controls.Add(footer);
@@ -131,7 +141,7 @@ namespace C3DProTools.Features.Standards
             }
             foreach (LayerMapRow r in shown)
             {
-                int i = _grid.Rows.Add(r.Tick, r.What, r.Objects, r.Target, r.Why + (r.UsedInBlocks && !r.FrozenInViewport ? (r.Why.Length > 0 ? "; " : "") + "also used inside blocks (stays there)" : ""));
+                int i = _grid.Rows.Add(r.Tick, r.What, r.Objects, r.Target, r.Why + (r.UsedInBlocks && !r.FrozenInViewport && !_inBlocks.Checked ? (r.Why.Length > 0 ? "; " : "") + "also used inside blocks (stays there)" : ""));
                 DataGridViewRow row = _grid.Rows[i];
                 row.Tag = r;
                 if (r.FrozenInViewport)
@@ -158,7 +168,7 @@ namespace C3DProTools.Features.Standards
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             string report;
             Cursor = Cursors.WaitCursor;
-            try { report = LayerMap.Apply(_doc, chosen); LayerMap.Remember(chosen); }
+            try { report = LayerMap.Apply(_doc, chosen, _inBlocks.Checked); LayerMap.Remember(chosen); }
             catch (Exception ex) { C3DProLogger.Error("Layer names: apply failed", ex); report = "Layer names failed: " + ex.Message + ". Nothing was changed."; }
             finally { Cursor = Cursors.Default; }
             string summary = RunReport.Write(report, "C3DPROSTANDARDS", "Layers");

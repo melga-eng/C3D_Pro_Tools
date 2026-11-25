@@ -67,7 +67,8 @@ namespace C3DProTools.Features.Standards
                     log.AppendLine($"Layer names: {rows.Count(r => r.Kind == null)} layers not in the KSIA form, {rows.Count(r => r.Kind != null)} kinds of objects on 0 / Defpoints; " +
                                    $"{rows.Count(r => r.Tick)} ticked (your earlier choices and sure suggestions), {rows.Count(r => r.FrozenInViewport)} frozen in a viewport (left).");
                     foreach (LayerMapRow r in rows) log.AppendLine($"  {(r.Tick ? "[x]" : "[ ]")} {r.What} ({r.Objects}) -> {(r.Target.Length > 0 ? r.Target : "-")}  {r.Why}");
-                    log.AppendLine(LayerMap.Apply(doc, rows.Where(r => r.Tick).ToList()));
+                    log.AppendLine("Objects inside blocks: " + (LayerMap.IncludeBlocks() ? "included" : "left as they are"));
+                    log.AppendLine(LayerMap.Apply(doc, rows.Where(r => r.Tick).ToList(), LayerMap.IncludeBlocks()));
                 }
                 else
                 {
@@ -91,7 +92,7 @@ namespace C3DProTools.Features.Standards
             using (doc.LockDocument())
             using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
             {
-                List<LayerMapRow> rows = LayerMap.Scan(tr, doc.Database, template, LayerMap.Remembered());
+                List<LayerMapRow> rows = LayerMap.Scan(tr, doc.Database, template, LayerMap.Remembered(), LayerMap.IncludeBlocks());
                 tr.Commit();
                 return rows;
             }
@@ -253,8 +254,8 @@ namespace C3DProTools.Features.Standards
         }
 
         /// <summary>
-        /// Block and style names with another company's prefix (JAC, JCB, JCP) or an xref drawing's name: KSIA_ instead (your
-        /// rule, 2026-11-24). Xref blocks, layouts and anonymous blocks keep their names; a new name already taken is listed, not used.
+        /// Names with another company's prefix (JAC, JCB, JCP) or an xref drawing's name: KSIA_ instead (your rule, 2026-11-24):
+        /// blocks, text, dimension, multileader, table and multiline styles, linetypes, visual styles, materials, groups, views, UCSs. Xref blocks, layouts and anonymous blocks keep their names; a new name already taken is listed, not used.
         /// </summary>
         private static void Names(Transaction tr, Database db, List<StandardFinding> found)
         {
@@ -285,11 +286,27 @@ namespace C3DProTools.Features.Standards
                     renames.Add((e.Value, what, e.Key, to));
                 }
             }
+            // Everything in the drawing that has a name (your rule, 2026-11-25: "not just layers, everything"); layers have their own
+            // rule (XREF_[layer], Layer names window).
             Table(db.BlockTableId, "block");
             Table(db.TextStyleTableId, "text style");
             Table(db.DimStyleTableId, "dimension style");
+            Table(db.LinetypeTableId, "linetype");
+            Table(db.ViewTableId, "named view");
+            Table(db.UcsTableId, "UCS");
             Dictionary(db.MLeaderStyleDictionaryId, "multileader style");
             Dictionary(db.TableStyleDictionaryId, "table style");
+            Dictionary(db.MLStyleDictionaryId, "multiline style");
+            Dictionary(db.VisualStyleDictionaryId, "visual style");
+            Dictionary(db.MaterialDictionaryId, "material");
+            Dictionary(db.GroupDictionaryId, "group");
+            // Blocks named only after a drawing (an xref inserted as a block): no name is left to keep, so you name them.
+            var drawingNamed = new List<string>();
+            foreach (ObjectId id in (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead))
+                if (tr.GetObject(id, OpenMode.ForRead) is BlockTableRecord b && !b.IsLayout && !b.IsFromExternalReference && !b.IsDependent && !b.IsAnonymous && NamePrefix.IsDrawingName(b.Name))
+                    drawingNamed.Add(b.Name);
+            if (drawingNamed.Count > 0)
+                found.Add(new StandardFinding { Area = "Names", Rule = "KSIA_ prefix", Text = $"{drawingNamed.Count} blocks are named after a drawing (an xref inserted as a block): give each a KSIA_ name by hand.", Items = drawingNamed });
             // AutoCAD's own internal copies (A$C…) keep their names; two names that would both become the same KSIA_ name are
             // listed for you, not renamed (drawing test 462124: several bound "…$0$block 2").
             renames.RemoveAll(r => r.to.StartsWith(NamePrefix.Ksia + "A$C", StringComparison.OrdinalIgnoreCase));
@@ -302,7 +319,7 @@ namespace C3DProTools.Features.Standards
                 found.Add(new StandardFinding
                 {
                     Area = "Names", Rule = "KSIA_ prefix",
-                    Text = $"{renames.Count} block and style names carry another company's prefix or an xref drawing's name (KSIA_ instead).",
+                    Text = $"{renames.Count} names ({string.Join(", ", renames.GroupBy(r => r.what).Select(g => $"{g.Count()} {g.Key}{(g.Count() == 1 ? "" : "s")}"))}) carry another company's prefix or an xref drawing's name (KSIA_ instead).",
                     Items = renames.Select(r => $"{r.what} {r.from} -> {r.to}").ToList(),
                     FixText = "rename them with KSIA_",
                     Fix = (t, d, log) =>
@@ -311,19 +328,26 @@ namespace C3DProTools.Features.Standards
                         var failed = new List<string>();
                         foreach (var r in renames)
                         {
-                            try
+                            // Each name in its own nested transaction: a failure leaves that one exactly as it was.
+                            using (Transaction one = t.TransactionManager.StartTransaction())
                             {
-                                DBObject o = t.GetObject(r.id, OpenMode.ForWrite);
-                                if (o is SymbolTableRecord s) s.Name = r.to;
-                                else
+                                try
                                 {
-                                    // Dictionary entries (multileader and table styles) are renamed in their dictionary.
-                                    var dict = (DBDictionary)t.GetObject(o.OwnerId, OpenMode.ForWrite);
-                                    dict.SetName(r.from, r.to);
+                                    DBObject o = one.GetObject(r.id, OpenMode.ForWrite);
+                                    if (o is SymbolTableRecord s) s.Name = r.to;
+                                    else
+                                    {
+                                        // Dictionary entries are renamed in their dictionary; a multiline style also carries its
+                                        // name inside, and the two must match or the drawing is corrupt (review finding).
+                                        if (o is MlineStyle ml) ml.Name = r.to;
+                                        var dict = (DBDictionary)one.GetObject(o.OwnerId, OpenMode.ForWrite);
+                                        dict.SetName(r.from, r.to);
+                                    }
+                                    one.Commit();
+                                    done++;
                                 }
-                                done++;
+                                catch (Exception ex) { one.Abort(); failed.Add($"{r.from} ({ex.Message})"); }
                             }
-                            catch (Exception ex) { failed.Add($"{r.from} ({ex.Message})"); }
                         }
                         log.AppendLine($"  {done} names changed to KSIA_");
                         if (failed.Count > 0) throw new InvalidOperationException($"{failed.Count} not renamed: {string.Join(", ", failed.Take(5))}");

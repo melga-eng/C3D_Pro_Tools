@@ -28,7 +28,7 @@ namespace C3DProTools.Features.Standards
     /// <summary>
     /// Layer names to the KSIA form: every own layer whose name is not standard, with a suggested layer (bound xref layers back to
     /// their own name; old names to a template layer), and the objects on layer 0 / Defpoints by kind. Only objects drawn in model
-    /// and on sheets are moved (not inside blocks). Layers frozen in a viewport are left as they are, with their objects (your rule,
+    /// and on sheets are moved; inside blocks too when you switch that on (2026-11-25, off by default). Layers frozen in a viewport are left as they are, with their objects (your rule,
     /// 2026-11-23). Choices are remembered for the next drawing.
     /// </summary>
     internal static class LayerMap
@@ -38,6 +38,32 @@ namespace C3DProTools.Features.Standards
 
         private static string FilePath => Environment.GetEnvironmentVariable(TestFileVariable) is string t && t.Length > 0 ? t
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "C3DProTools", "LayerMap.json");
+
+        /// <summary>The remembered switch "include objects inside blocks" (kept in the same file; "*" cannot start a layer name).</summary>
+        private const string IncludeBlocksKey = "*include objects inside blocks";
+
+        public static bool IncludeBlocks() => Remembered().TryGetValue(IncludeBlocksKey, out string v) && v == "yes";
+
+        public static void SetIncludeBlocks(bool on)
+        {
+            try
+            {
+                Dictionary<string, string> map = Remembered();
+                if (on) map[IncludeBlocksKey] = "yes"; else map.Remove(IncludeBlocksKey);
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllText(FilePath, JsonSerializer.Serialize(map, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { C3DProLogger.Warn("Layer names: the switch could not be remembered", ex); }
+        }
+
+        /// <summary>
+        /// Block definitions whose contents are taken when "inside blocks" is on: the drawing's own blocks and the copies of dynamic
+        /// blocks (*U); never model or sheets, xrefs and their blocks, or the anonymous blocks AutoCAD makes for dimensions, tables
+        /// and hatches (rebuilt from their own object).
+        /// </summary>
+        private static bool IsOwnBlock(BlockTableRecord b) =>
+            !b.IsLayout && !b.IsFromExternalReference && !b.IsDependent &&
+            (!b.IsAnonymous || b.Name.StartsWith("*U", StringComparison.OrdinalIgnoreCase));
 
         public static Dictionary<string, string> Remembered()
         {
@@ -64,7 +90,7 @@ namespace C3DProTools.Features.Standards
         }
 
         /// <summary>The table for the drawing: remembered choices ticked, sure suggestions ticked, the rest left for you.</summary>
-        public static List<LayerMapRow> Scan(Transaction tr, Database db, List<string> template, Dictionary<string, string> remembered)
+        public static List<LayerMapRow> Scan(Transaction tr, Database db, List<string> template, Dictionary<string, string> remembered, bool inBlocks = false)
         {
             var templateSet = new HashSet<string>(template, StringComparer.OrdinalIgnoreCase);
             var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
@@ -74,18 +100,19 @@ namespace C3DProTools.Features.Standards
             // Objects in model and on sheets per layer (layer 0 / Defpoints by kind); layers used inside blocks; layers frozen in viewports.
             var count = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var zero = new Dictionary<(string layer, string kind, string space), int>();
-            var inBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var usedInBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var frozen = new HashSet<ObjectId>();
             var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
             foreach (ObjectId bid in bt)
             {
                 var btr = (BlockTableRecord)tr.GetObject(bid, OpenMode.ForRead);
                 if (btr.IsFromExternalReference || btr.IsDependent) continue;
-                string space = btr.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) ? "model" : "sheets";
+                string space = !btr.IsLayout ? "blocks" : btr.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) ? "model" : "sheets";
+                bool take = btr.IsLayout || (inBlocks && IsOwnBlock(btr));
                 foreach (ObjectId id in btr)
                 {
                     if (!(tr.GetObject(id, OpenMode.ForRead) is Entity e)) continue;
-                    if (!btr.IsLayout) { inBlocks.Add(e.Layer); continue; }
+                    if (!take) { usedInBlocks.Add(e.Layer); continue; }
                     if (e is Viewport vp)
                     {
                         try { foreach (ObjectId f in vp.GetFrozenLayers()) frozen.Add(f); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
@@ -104,7 +131,7 @@ namespace C3DProTools.Features.Standards
             foreach (LayerTableRecord l in layers)
             {
                 if (l.IsDependent || IsZero(l.Name) || LayerSuggest.IsStandard(l.Name, templateSet)) continue;
-                var row = new LayerMapRow { Layer = l.Name, Objects = count.TryGetValue(l.Name, out int n) ? n : 0, FrozenInViewport = frozen.Contains(l.ObjectId), UsedInBlocks = inBlocks.Contains(l.Name) };
+                var row = new LayerMapRow { Layer = l.Name, Objects = count.TryGetValue(l.Name, out int n) ? n : 0, FrozenInViewport = frozen.Contains(l.ObjectId), UsedInBlocks = usedInBlocks.Contains(l.Name) };
                 if (remembered.TryGetValue(row.Key, out string chosen)) { row.Target = chosen; row.Tick = true; row.Why = "your earlier choice"; }
                 else
                 {
@@ -119,7 +146,7 @@ namespace C3DProTools.Features.Standards
                 var row = new LayerMapRow { Layer = g.Key.layer, Kind = g.Key.kind, Space = g.Key.space, Objects = g.Value };
                 row.FrozenInViewport = lt.Has(g.Key.layer) && frozen.Contains(lt[g.Key.layer]);
                 if (remembered.TryGetValue(row.Key, out string chosen)) { row.Target = chosen; row.Tick = true; row.Why = "your earlier choice"; }
-                else row.Why = "on " + g.Key.layer + ": you choose";
+                else row.Why = "on " + g.Key.layer + ": you choose" + (g.Key.space == "blocks" ? " (inside blocks, 0 takes the layer of each insert: often on purpose)" : "");
                 // Layer 0 / Defpoints frozen in a viewport: its objects stay too (review finding).
                 if (row.FrozenInViewport) { row.Tick = false; row.Why = "frozen in a viewport: left as it is"; }
                 rows.Add(row);
@@ -134,7 +161,7 @@ namespace C3DProTools.Features.Standards
         /// from the drawing, else from the KSIA template; a whole layer whose target is in neither is renamed to it. An emptied old
         /// layer is deleted; one still used inside blocks is kept. Rows frozen in a viewport are never touched.
         /// </summary>
-        public static string Apply(Document doc, List<LayerMapRow> chosen)
+        public static string Apply(Document doc, List<LayerMapRow> chosen, bool inBlocks = false)
         {
             var log = new StringBuilder();
             Database db = doc.Database;
@@ -150,11 +177,11 @@ namespace C3DProTools.Features.Standards
                 foreach (ObjectId bid in bt)
                 {
                     var btr = (BlockTableRecord)tr.GetObject(bid, OpenMode.ForRead);
-                    if (!btr.IsLayout) continue;
+                    if (!btr.IsLayout && !(inBlocks && IsOwnBlock(btr))) continue;
                     foreach (ObjectId id in btr)
                     {
                         if (!(tr.GetObject(id, OpenMode.ForRead) is Entity e)) continue;
-                        if (e is Viewport vp)
+                        if (e is Viewport vp && btr.IsLayout)
                         {
                             try { foreach (ObjectId f in vp.GetFrozenLayers()) frozen.Add(f); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
                             continue;
@@ -219,7 +246,7 @@ namespace C3DProTools.Features.Standards
                                 var still = new ObjectIdCollection { from.ObjectId };
                                 db.Purge(still);
                                 if (still.Count == 1 && db.Clayer != from.ObjectId) { from.Erase(); deleted++; kept = "; old layer deleted"; }
-                                else kept = r.UsedInBlocks ? "; old layer kept (used inside blocks)" : "; old layer kept (still in use)";
+                                else kept = r.UsedInBlocks && !inBlocks ?"; old layer kept (used inside blocks)" : "; old layer kept (still in use)";
                             }
                             log.AppendLine($"  {r.What}: {n} object(s) to {toName}{kept}");
                             one.Commit();
@@ -239,7 +266,7 @@ namespace C3DProTools.Features.Standards
         }
 
         private static string SpaceOf(Transaction tr, ObjectId id) =>
-            tr.GetObject(id, OpenMode.ForRead) is Entity e && tr.GetObject(e.OwnerId, OpenMode.ForRead) is BlockTableRecord b &&
-            b.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) ? "model" : "sheets";
+            !(tr.GetObject(id, OpenMode.ForRead) is Entity e && tr.GetObject(e.OwnerId, OpenMode.ForRead) is BlockTableRecord b) ? "sheets"
+            : !b.IsLayout ? "blocks" : b.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) ? "model" : "sheets";
     }
 }

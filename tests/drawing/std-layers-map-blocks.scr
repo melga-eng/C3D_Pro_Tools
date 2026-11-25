@@ -1,0 +1,5 @@
+(defun inblk (lay / b e n l) (setq n 0 b (tblnext "BLOCK" T)) (while b (if (= 0 (logand (cdr (assoc 70 b)) 53)) (progn (setq e (cdr (assoc -2 b))) (while e (setq l (cdr (assoc 8 (entget e)))) (if (and l (= (strcase l) (strcase lay))) (setq n (1+ n))) (setq e (entnext e))))) (setq b (tblnext "BLOCK"))) n)
+(princ (strcat "\nINBLOCKS G-GenNote_Add " (itoa (inblk "G-GenNote_Add")) " on-target " (itoa (inblk "Z-Zz_20_10_55-T-Notes")) " layer " (if (tblsearch "LAYER" "G-GenNote_Add") "still" "gone")))
+C3DPROSTANDARDS
+Layers
+(princ (strcat "\nINBLOCKS G-GenNote_Add " (itoa (inblk "G-GenNote_Add")) " on-target " (itoa (inblk "Z-Zz_20_10_55-T-Notes")) " layer " (if (tblsearch "LAYER" "G-GenNote_Add") "still" "gone")))
