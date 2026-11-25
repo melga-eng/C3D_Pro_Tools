@@ -152,7 +152,7 @@ namespace C3DProTools.Features.PropertySets
                 else if (col == "eng") e.ToolTipText = _src.Programme.FirstOrDefault(a => a.Id == r.Engineering)?.Name ?? "";
             };
             return Page(_rules,
-                StyleUi.Row(StyleUi.Primary("Write rules to parts", (s, e) => Fill()), StyleUi.Secondary("Suggest rules for new types", (s, e) => Suggest()),
+                StyleUi.Row(StyleUi.Primary("Write rules to parts", (s, e) => Fill()), StyleUi.Secondary("Fill selected parts…", (s, e) => FillSelected()), StyleUi.Secondary("Suggest rules for new types", (s, e) => Suggest()),
                     StyleUi.Secondary("Update BOQ…", (s, e) => NewBoq()), StyleUi.DangerButton("Remove rule", (s, e) => RemoveRule())),
                 ToolUi.Note("One row per part type of the filled networks. Edit a cell to change the rule; BOQ items as item numbers (6.1.01; 6.2.01). Hover a code to see its title."));
         }
@@ -292,7 +292,7 @@ namespace C3DProTools.Features.PropertySets
                 if (sel.Status != PromptStatus.OK) return;
                 ids = sel.Value.GetObjectIds();
             }
-            Run("Construction IDs", () => PropertySetsOp.AssignConstruction(_doc, ids, p => p.Structure ? structures : pipes, _s));
+            Run("Construction IDs", () => PropertySetsOp.AssignConstruction(_doc, ids, p => p.Structure ? structures : pipes, _s, _src));
         }
 
         private void AutoAssignRest()
@@ -472,6 +472,24 @@ namespace C3DProTools.Features.PropertySets
             if (!Ready()) return;
             ReadSources();
             Run("Write rules to parts", () => PropertySetsOp.Fill(_doc, _s, _src));
+        }
+
+        /// <summary>The parts you pick, in any network (cables too): rules suggested for their new types, then filled.</summary>
+        private void FillSelected()
+        {
+            if (!Ready()) return;
+            ObjectId[] ids;
+            using (EditorUserInteraction ui = _doc.Editor.StartUserInteraction(this))
+            {
+                PromptSelectionResult sel = _doc.Editor.GetSelection(new PromptSelectionOptions { MessageForAdding = "\nPick the network parts to fill: " });
+                ui.End();
+                if (sel.Status != PromptStatus.OK) return;
+                ids = sel.Value.GetObjectIds();
+            }
+            ReadSources();
+            string rules = PropertySetsOp.SuggestRules(_doc.Database, _s, _src, ids);
+            PropertySetsOp.Save(_doc, _s);
+            Run("Fill selected parts", () => rules + PropertySetsOp.Fill(_doc, _s, _src, ids));
         }
 
         private void RemoveRule()

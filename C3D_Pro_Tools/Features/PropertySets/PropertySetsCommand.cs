@@ -35,15 +35,15 @@ namespace C3DProTools.Features.PropertySets
             if (doc == null) return;
             Editor ed = doc.Editor;
             var kw = new PromptKeywordOptions("\nProperty sets") { AllowNone = true };
-            foreach (string k in new[] { "Files", "Import", "Attach", "Rules", "Fill", "All", "Check", "Report", "Assign", "Auto", "AutoApply", "Boq" }) kw.Keywords.Add(k);
+            foreach (string k in new[] { "Files", "Import", "Attach", "Rules", "Fill", "All", "Check", "Report", "Assign", "Auto", "AutoApply", "FillSelected", "Boq" }) kw.Keywords.Add(k);
             kw.Keywords.Default = "Report";
             PromptResult kr = ed.GetKeywords(kw);
             if (kr.Status != PromptStatus.OK && kr.Status != PromptStatus.None) return;
             string mode = string.IsNullOrEmpty(kr.StringResult) ? "Report" : kr.StringResult;
             string arg = "";
-            if (mode == "Files" || mode == "Assign" || mode == "Boq")
+            if (mode == "Files" || mode == "Assign" || mode == "Boq" || mode == "FillSelected")
             {
-                PromptResult ar = ed.GetString(new PromptStringOptions($"\n{mode}: ") { AllowSpaces = true });
+                PromptResult ar = ed.GetString(new PromptStringOptions(mode == "FillSelected" ? "\nPart names or network:NAME (Enter: the selected parts): " : $"\n{mode}: ") { AllowSpaces = true });
                 if (ar.Status != PromptStatus.OK) return;
                 arg = ar.StringResult.Trim().Trim('"');
             }
@@ -75,6 +75,26 @@ namespace C3DProTools.Features.PropertySets
                     log.Append(PropertySetsOp.Fill(doc, s, src));
                 }
                 if (mode == "Assign") log.Append(Assign(doc, s, src, arg));
+                if (mode == "FillSelected")
+                {
+                    // "name, name" (drawing tests) or the pick set: those parts, in any network, rules suggested where missing.
+                    var names = arg.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                    List<ObjectId> ids;
+                    if (names.Count == 0)
+                    {
+                        // No names: the parts you selected before the command (review finding).
+                        PromptSelectionResult pick = null;
+                        try { pick = doc.Editor.SelectImplied(); } catch (Autodesk.AutoCAD.Runtime.Exception) { }
+                        if (pick == null || pick.Status != PromptStatus.OK) throw new InvalidOperationException("select the parts first, or give their names");
+                        ids = pick.Value.GetObjectIds().ToList();
+                    }
+                    else
+                        using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
+                        { ids = PropertySetsOp.ReadParts(tr, doc.Database, null).Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase) || names.Contains("network:" + p.Network, StringComparer.OrdinalIgnoreCase)).Select(p => p.Id).ToList(); tr.Commit(); }
+                    log.Append(PropertySetsOp.SuggestRules(doc.Database, s, src, ids));
+                    PropertySetsOp.Save(doc, s);
+                    log.Append(PropertySetsOp.Fill(doc, s, src, ids));
+                }
                 if (mode == "Auto" || mode == "AutoApply")
                 {
                     log.Append(PropertySetsOp.AutoConstruction(doc, s, src, apply: mode == "AutoApply"));
@@ -97,7 +117,7 @@ namespace C3DProTools.Features.PropertySets
                     // One part of each type as the drawing holds it (what Navisworks and the IFC export will read).
                     using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
                     {
-                        foreach (PsetPart p in PropertySetsOp.ReadParts(tr, doc.Database, s.Networks).GroupBy(x => x.Key).Select(g => g.First()))
+                        foreach (PsetPart p in PropertySetsOp.ReadParts(tr, doc.Database, s.Networks).GroupBy(x => x.Key).Select(g => g.OrderByDescending(x => (PropertySetsOp.Values(tr, doc.Database, x.Id)[Ksi.Construction] ?? "").Length > 0).First()))
                         {
                             log.AppendLine($"  sample {p.Key} ({p.Handle}):");
                             foreach (KeyValuePair<string, string> v in PropertySetsOp.Values(tr, doc.Database, p.Id))
@@ -166,7 +186,7 @@ namespace C3DProTools.Features.PropertySets
                 using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
                 { ids = PropertySetsOp.ReadParts(tr, doc.Database, s.Networks).Select(p => p.Id).ToList(); tr.Commit(); }
             return $"Segment {segs[0].segment}:\n  " +
-                   PropertySetsOp.AssignConstruction(doc, ids, p => acts.Where(a => PsetLogic.TakesByDefault(a, p.Structure)).Select(a => a.Id), s);
+                   PropertySetsOp.AssignConstruction(doc, ids, p => acts.Where(a => PsetLogic.TakesByDefault(a, p.Structure)).Select(a => a.Id), s, src);
         }
     }
 }

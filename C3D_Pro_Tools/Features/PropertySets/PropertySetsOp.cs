@@ -475,6 +475,7 @@ namespace C3DProTools.Features.PropertySets
             public Dictionary<string, string> Uniclass = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             public List<(double x, double y)> Boundary;
             public string Notes = "";
+            public Dictionary<string, Activity> ById;   // built on first use
         }
 
         /// <summary>Reads the attached files; what cannot be read is said in Notes, never guessed.</summary>
@@ -549,10 +550,10 @@ namespace C3DProTools.Features.PropertySets
         }
 
         /// <summary>Adds a suggested rule for every part type of the drawing's networks that has none; returns what was added.</summary>
-        public static string SuggestRules(Database db, PsetSettings s, Sources src)
+        public static string SuggestRules(Database db, PsetSettings s, Sources src, ICollection<ObjectId> only = null)
         {
             List<PsetPart> parts;
-            using (Transaction tr = db.TransactionManager.StartOpenCloseTransaction()) { parts = ReadParts(tr, db, s.Networks); tr.Commit(); }
+            using (Transaction tr = db.TransactionManager.StartOpenCloseTransaction()) { parts = ReadScope(tr, db, s, only); tr.Commit(); }
             var log = new StringBuilder();
             foreach (IGrouping<string, PsetPart> g in parts.GroupBy(p => p.Key).OrderBy(g => g.Key))
             {
@@ -583,7 +584,39 @@ namespace C3DProTools.Features.PropertySets
         // 4. Fill from the rules
         // =====================================================================================
 
-        public static string Fill(Document doc, PsetSettings s, Sources src)
+        /// <summary>
+        /// The parts a step works on: the selected ones when <paramref name="only"/> is given (any network: your choice
+        /// 2026-11-25, "selected shall be filled if selected and needed"), else every part of the networks ticked for this drawing.
+        /// </summary>
+        public static List<PsetPart> ReadScope(Transaction tr, Database db, PsetSettings s, ICollection<ObjectId> only)
+        {
+            if (only == null) return ReadParts(tr, db, s.Networks);
+            var want = new HashSet<ObjectId>(only);
+            var nets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ObjectId id in want)
+                try
+                {
+                    DBObject o = tr.GetObject(id, OpenMode.ForRead);
+                    if (o is CivilDb.Part gp) nets.Add(gp.NetworkName);
+                    else if (o is CivilDb.PressurePart pp) nets.Add(pp.NetworkName);
+                }
+                catch (System.Exception) { Unreadable++; }
+            return nets.Count == 0 ? new List<PsetPart>() : ReadParts(tr, db, nets).Where(p => want.Contains(p.Id)).ToList();
+        }
+
+        /// <summary>
+        /// The WBS of a part from the baseline (the export has WBS names, not codes): the WBS path of the segment its
+        /// construction activities belong to (several joined by " | "); null when it has none or the programme is not read.
+        /// </summary>
+        public static string WbsOf(IEnumerable<string> constructionIds, Sources src)
+        {
+            if (src == null || src.Programme.Count == 0) return null;
+            var byId = src.ById ?? (src.ById = src.Programme.GroupBy(a => a.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase));
+            List<string> paths = constructionIds.Where(byId.ContainsKey).Select(i => byId[i].Segment).Distinct().ToList();
+            return paths.Count == 0 ? null : string.Join(" | ", paths);
+        }
+
+        public static string Fill(Document doc, PsetSettings s, Sources src, ICollection<ObjectId> only = null)
         {
             Database db = doc.Database;
             int changed = 0, same = 0, noRule = 0, noSet = 0, outside = 0, unreadable = 0;
@@ -593,7 +626,7 @@ namespace C3DProTools.Features.PropertySets
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
                 Dictionary<string, ObjectId> have = Definitions(tr, db);
-                List<PsetPart> parts = ReadParts(tr, db, s.Networks);
+                List<PsetPart> parts = ReadScope(tr, db, s, only);
                 unreadable = Unreadable;
                 foreach (PsetPart p in parts)
                 {
@@ -621,11 +654,22 @@ namespace C3DProTools.Features.PropertySets
                         [Ksi.Engineering] = r.Engineering,
                     };
                     DBObject o = tr.GetObject(p.Id, OpenMode.ForRead);
+                    // WBS Code (Element Operations, structures) from the part's construction activities.
+                    PropertySet desc = have.TryGetValue(Ksi.DescSet, out ObjectId dId) ? SetOf(tr, o, dId, OpenMode.ForRead) : null;
+                    // A rule field left empty never clears a value already on the part (review finding: a fresh suggestion
+                    // with no BOQ item must not wipe a BOQ code written before).
+                    foreach (string k in values.Keys.ToList()) if (values[k] == "") values[k] = null;
+                    if (desc != null)
+                    {
+                        List<string> cids = PsetLogic.SplitIds(Value(desc, Ksi.Construction));
+                        values[Ksi.WbsCode] = cids.Count == 0 ? "" : WbsOf(cids, src);   // no activities: no WBS (review finding)
+                    }
                     bool any = false, missing = false;
                     foreach (IGrouping<string, KeyValuePair<string, string>> g in values.Where(v => v.Value != null).GroupBy(v => Ksi.SetOf(v.Key)))
                     {
                         PropertySet ps = have.TryGetValue(g.Key, out ObjectId defId) ? SetOf(tr, o, defId, OpenMode.ForRead) : null;
-                        if (ps == null) { missing = true; continue; }
+                        // Element Operations applies to structures only: a pipe without it is not missing anything.
+                        if (ps == null) { if (g.Key != Ksi.OpsSet) missing = true; continue; }
                         foreach (KeyValuePair<string, string> v in g) any |= Write(ps, v.Key, v.Value);
                     }
                     if (missing) noSet++;
@@ -647,7 +691,7 @@ namespace C3DProTools.Features.PropertySets
         // =====================================================================================
 
         /// <summary>Writes the construction IDs on the parts; pipes and structures may get different IDs of the same segment.</summary>
-        public static string AssignConstruction(Document doc, IList<ObjectId> parts, Func<PsetPart, IEnumerable<string>> idsFor, PsetSettings s)
+        public static string AssignConstruction(Document doc, IList<ObjectId> parts, Func<PsetPart, IEnumerable<string>> idsFor, PsetSettings s, Sources src = null)
         {
             Database db = doc.Database;
             int changed = 0, same = 0, noSet = 0, skipped = 0;
@@ -669,15 +713,22 @@ namespace C3DProTools.Features.PropertySets
                     catch (System.Exception) { }
                 List<PsetPart> all = ReadParts(tr, db, nets).Where(p => want.Contains(p.Id)).ToList();
                 skipped = want.Count - all.Count;
+                have.TryGetValue(Ksi.OpsSet, out ObjectId opsId);
                 foreach (PsetPart p in all)
                 {
-                    PropertySet ps = SetOf(tr, tr.GetObject(p.Id, OpenMode.ForRead), defId, OpenMode.ForRead);
+                    DBObject o = tr.GetObject(p.Id, OpenMode.ForRead);
+                    PropertySet ps = SetOf(tr, o, defId, OpenMode.ForRead);
                     if (ps == null) { noSet++; continue; }
-                    if (Write(ps, Ksi.Construction, PsetLogic.JoinIds(idsFor(p)))) changed++; else same++;
+                    List<string> ids = idsFor(p).ToList();
+                    if (Write(ps, Ksi.Construction, PsetLogic.JoinIds(ids))) changed++; else same++;
+                    // The WBS Code follows the construction activities (structures: Element Operations).
+                    string wbs = ids.Count == 0 ? "" : WbsOf(ids, src);
+                    PropertySet ops = opsId.IsNull ? null : SetOf(tr, o, opsId, OpenMode.ForRead);
+                    if (wbs != null && ops != null) Write(ops, Ksi.WbsCode, wbs);
                 }
                 tr.Commit();
             }
-            return $"Construction IDs: {changed} parts written, {same} already had them" + (noSet > 0 ? $", {noSet} lack Planning and Monitoring (run Attach)" : "") +
+            return $"Construction IDs: {changed} parts written, {same} already had them" + (noSet > 0 ? $", {noSet} lack {Ksi.PlanSet} (attach the sets)" : "") +
                    (skipped > 0 ? $", {skipped} selected objects are not network parts" : "") + ".\n";
         }
 
@@ -793,7 +844,7 @@ namespace C3DProTools.Features.PropertySets
             if (!apply || plan.Count == 0) return log.ToString() + (apply ? "" : "Preview only: nothing was written.\n");
 
             var want = plan.ToDictionary(p => p.part.Id, p => segmentActs.TryGetValue(p.seg.Segment, out List<Activity> acts) ? acts : new List<Activity>());
-            log.Append(AssignConstruction(doc, want.Keys.ToList(), p => want[p.Id].Where(a => PsetLogic.TakesByDefault(a, p.Structure)).Select(a => a.Id), s));
+            log.Append(AssignConstruction(doc, want.Keys.ToList(), p => want[p.Id].Where(a => PsetLogic.TakesByDefault(a, p.Structure)).Select(a => a.Id), s, src));
             return log.ToString();
         }
 
