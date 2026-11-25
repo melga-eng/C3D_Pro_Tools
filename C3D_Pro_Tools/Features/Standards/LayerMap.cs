@@ -101,6 +101,8 @@ namespace C3DProTools.Features.Standards
             var count = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var zero = new Dictionary<(string layer, string kind, string space), int>();
             var usedInBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Objects inside the drawing's own blocks, per layer (counted for whole layers that take them: see WholeLayerTakesBlocks).
+            var blockCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var frozen = new HashSet<ObjectId>();
             var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
             foreach (ObjectId bid in bt)
@@ -108,17 +110,22 @@ namespace C3DProTools.Features.Standards
                 var btr = (BlockTableRecord)tr.GetObject(bid, OpenMode.ForRead);
                 if (btr.IsFromExternalReference || btr.IsDependent) continue;
                 string space = !btr.IsLayout ? "blocks" : btr.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) ? "model" : "sheets";
-                bool take = btr.IsLayout || (inBlocks && IsOwnBlock(btr));
-                foreach (ObjectId id in btr)
+                bool own = !btr.IsLayout && IsOwnBlock(btr);
+                foreach ((ObjectId id, Entity e) in WithAttributes(tr, btr))
                 {
-                    if (!(tr.GetObject(id, OpenMode.ForRead) is Entity e)) continue;
-                    if (!take) { usedInBlocks.Add(e.Layer); continue; }
-                    if (e is Viewport vp)
+                    if (!btr.IsLayout)
+                    {
+                        usedInBlocks.Add(e.Layer);
+                        if (!own) continue;
+                        blockCount[e.Layer] = blockCount.TryGetValue(e.Layer, out int b) ? b + 1 : 1;
+                        if (!inBlocks) continue;
+                    }
+                    else if (e is Viewport vp)
                     {
                         try { foreach (ObjectId f in vp.GetFrozenLayers()) frozen.Add(f); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
                         continue;
                     }
-                    count[e.Layer] = count.TryGetValue(e.Layer, out int n) ? n + 1 : 1;
+                    if (btr.IsLayout) count[e.Layer] = count.TryGetValue(e.Layer, out int n) ? n + 1 : 1;
                     if (IsZero(e.Layer) && !Regex.IsMatch(id.ObjectClass.DxfName, "^AECC_(NETWORK|PRESSURE_NETWORK|NETWORK_PART_CONNECTOR|GRAPH)", RegexOptions.IgnoreCase))
                     {
                         var k = (e.Layer, id.ObjectClass.DxfName, space);
@@ -131,7 +138,13 @@ namespace C3DProTools.Features.Standards
             foreach (LayerTableRecord l in layers)
             {
                 if (l.IsDependent || IsZero(l.Name) || LayerSuggest.IsStandard(l.Name, templateSet)) continue;
-                var row = new LayerMapRow { Layer = l.Name, Objects = count.TryGetValue(l.Name, out int n) ? n : 0, FrozenInViewport = frozen.Contains(l.ObjectId), UsedInBlocks = usedInBlocks.Contains(l.Name) };
+                bool withBlocks = WholeLayerTakesBlocks(l.Name, inBlocks);
+                var row = new LayerMapRow
+                {
+                    Layer = l.Name, FrozenInViewport = frozen.Contains(l.ObjectId),
+                    Objects = (count.TryGetValue(l.Name, out int n) ? n : 0) + (withBlocks && blockCount.TryGetValue(l.Name, out int b) ? b : 0),
+                    UsedInBlocks = usedInBlocks.Contains(l.Name) && !withBlocks,
+                };
                 if (remembered.TryGetValue(row.Key, out string chosen)) { row.Target = chosen; row.Tick = true; row.Why = "your earlier choice"; }
                 else
                 {
@@ -154,7 +167,30 @@ namespace C3DProTools.Features.Standards
             return rows;
         }
 
+        /// <summary>
+        /// The entities of a block (model, a sheet or a block definition) and the attributes of the inserts in it: an attribute
+        /// belongs to its insert, not to the block's list, and left behind it would keep an old layer alive (review finding).
+        /// </summary>
+        private static IEnumerable<(ObjectId id, Entity e)> WithAttributes(Transaction tr, BlockTableRecord btr)
+        {
+            foreach (ObjectId id in btr)
+            {
+                if (!(tr.GetObject(id, OpenMode.ForRead) is Entity e)) continue;
+                yield return (id, e);
+                if (e is BlockReference br)
+                    foreach (ObjectId a in br.AttributeCollection)
+                        if (tr.GetObject(a, OpenMode.ForRead) is AttributeReference ar) yield return (a, ar);
+            }
+        }
+
         private static bool IsZero(string layer) => layer == "0" || layer.Equals("Defpoints", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// A whole layer takes its objects inside blocks too when you switch that on, and always when it is a bound xref layer
+        /// ("drawing$0$layer"): several xrefs often bring the same layer, all going to one XREF_ layer, and their objects sit
+        /// inside the bound blocks, so leaving them would keep the old layers as duplicates (your report, 2026-11-25).
+        /// </summary>
+        private static bool WholeLayerTakesBlocks(string layer, bool inBlocks) => inBlocks || NamePrefix.XrefLayerName(layer) != null;
 
         /// <summary>
         /// Moves the objects of each ticked row (model and sheets only) to its target, one transaction (one UNDO). The target comes
@@ -171,23 +207,27 @@ namespace C3DProTools.Features.Standards
             {
                 var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
                 // The entities of model and sheets once, by layer.
-                var byLayer = new Dictionary<string, List<ObjectId>>(StringComparer.OrdinalIgnoreCase);
+                // With where each one is (model / sheets / blocks), read here: an attribute's owner is its insert, not a space.
+                var byLayer = new Dictionary<string, List<(ObjectId id, string space)>>(StringComparer.OrdinalIgnoreCase);
+                // And inside the drawing's own blocks (taken by the rows that take them: the switch, or a bound xref layer).
+                var inBlockByLayer = new Dictionary<string, List<(ObjectId id, string space)>>(StringComparer.OrdinalIgnoreCase);
                 var frozen = new HashSet<ObjectId>();
                 var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                 foreach (ObjectId bid in bt)
                 {
                     var btr = (BlockTableRecord)tr.GetObject(bid, OpenMode.ForRead);
-                    if (!btr.IsLayout && !(inBlocks && IsOwnBlock(btr))) continue;
-                    foreach (ObjectId id in btr)
+                    if (!btr.IsLayout && !IsOwnBlock(btr)) continue;
+                    string space = !btr.IsLayout ? "blocks" : btr.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) ? "model" : "sheets";
+                    foreach ((ObjectId id, Entity e) in WithAttributes(tr, btr))
                     {
-                        if (!(tr.GetObject(id, OpenMode.ForRead) is Entity e)) continue;
                         if (e is Viewport vp && btr.IsLayout)
                         {
                             try { foreach (ObjectId f in vp.GetFrozenLayers()) frozen.Add(f); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
                             continue;
                         }
-                        if (!byLayer.TryGetValue(e.Layer, out List<ObjectId> list)) byLayer[e.Layer] = list = new List<ObjectId>();
-                        list.Add(id);
+                        Dictionary<string, List<(ObjectId, string)>> into = btr.IsLayout ? byLayer : inBlockByLayer;
+                        if (!into.TryGetValue(e.Layer, out List<(ObjectId, string)> list)) into[e.Layer] = list = new List<(ObjectId, string)>();
+                        list.Add((id, space));
                     }
                 }
                 List<LayerMapRow> todo = chosen.Where(x => x.Tick && !x.FrozenInViewport && !string.IsNullOrWhiteSpace(x.Target)).ToList();
@@ -232,9 +272,14 @@ namespace C3DProTools.Features.Standards
                             string toName = ((LayerTableRecord)one.GetObject(to, OpenMode.ForRead)).Name;
                             if (wasLocked) from.IsLocked = false;
                             int n = 0;
-                            foreach (ObjectId id in byLayer.TryGetValue(r.Layer, out List<ObjectId> ids) ? ids : new List<ObjectId>())
+                            // Model and sheets; inside blocks for a whole layer that takes them, or a group found inside blocks.
+                            bool withBlocks = r.Kind == null ? WholeLayerTakesBlocks(r.Layer, inBlocks) : r.Space == "blocks";
+                            var none = new List<(ObjectId, string)>();
+                            IEnumerable<(ObjectId id, string space)> ids = (byLayer.TryGetValue(r.Layer, out var a) ? a : none)
+                                .Concat(withBlocks && inBlockByLayer.TryGetValue(r.Layer, out var b) ? b : none);
+                            foreach ((ObjectId id, string space) in ids)
                             {
-                                if (r.Kind != null && (!id.ObjectClass.DxfName.Equals(r.Kind, StringComparison.OrdinalIgnoreCase) || SpaceOf(one, id) != r.Space)) continue;
+                                if (r.Kind != null && (!id.ObjectClass.DxfName.Equals(r.Kind, StringComparison.OrdinalIgnoreCase) || space != r.Space)) continue;
                                 ((Entity)one.GetObject(id, OpenMode.ForWrite)).Layer = toName;
                                 n++;
                             }
@@ -246,7 +291,7 @@ namespace C3DProTools.Features.Standards
                                 var still = new ObjectIdCollection { from.ObjectId };
                                 db.Purge(still);
                                 if (still.Count == 1 && db.Clayer != from.ObjectId) { from.Erase(); deleted++; kept = "; old layer deleted"; }
-                                else kept = r.UsedInBlocks && !inBlocks ?"; old layer kept (used inside blocks)" : "; old layer kept (still in use)";
+                                else kept = r.UsedInBlocks && !WholeLayerTakesBlocks(r.Layer, inBlocks) ?"; old layer kept (used inside blocks)" : "; old layer kept (still in use)";
                             }
                             log.AppendLine($"  {r.What}: {n} object(s) to {toName}{kept}");
                             one.Commit();
@@ -264,9 +309,5 @@ namespace C3DProTools.Features.Standards
             return $"Layer names: {moved} object(s) moved, {renamed} layer(s) renamed, {deleted} old layer(s) deleted, {failed} row(s) failed. UNDO reverses it." +
                    Environment.NewLine + log;
         }
-
-        private static string SpaceOf(Transaction tr, ObjectId id) =>
-            !(tr.GetObject(id, OpenMode.ForRead) is Entity e && tr.GetObject(e.OwnerId, OpenMode.ForRead) is BlockTableRecord b) ? "sheets"
-            : !b.IsLayout ? "blocks" : b.Name.Equals(BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase) ? "model" : "sheets";
     }
 }

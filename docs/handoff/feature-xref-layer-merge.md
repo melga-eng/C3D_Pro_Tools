@@ -1,0 +1,4 @@
+﻿- Branch `feature/xref-layer-merge`: Layer names merges a bound xref layer ("drawing$0$layer") whole into its XREF_ layer, objects inside the drawing's own blocks included whatever the switch says; attributes of inserts are now scanned and moved with their layer (all rows).
+- Checked: `std-layers-xref-merge.scr` (+ empty `.json`) on IFC 462124 copy: bound layers left 25 -> 1 (the one frozen in a viewport); `std-layers-map-blocks.scr` on TEST DRAWING copy off (G-GenNote_Add 22 stay) and on (22 moved); 1038 unit tests.
+- Review: Codex found attributes of inserts were missed (would keep old layers alive); fixed, the space of each object is read where it is collected.
+- Not done: merged layers keep the properties of the first one renamed (colour, linetype of the others are dropped); the window is not drawing-tested.
