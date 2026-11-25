@@ -22,8 +22,11 @@ namespace C3DProTools.Features.PropertySets
         public string Handle, Network, Kind, Name, Description, Size, Layer, Style;
         public double X, Y;
         public bool Structure => Kind == "structure" || Kind == "fitting" || Kind == "appurtenance";
-        /// <summary>The rule key: kind and type ("pipe | MV 5X3 WAY DUCT BANK TYPE-1").</summary>
-        public string Key => Kind + " | " + LayerRules.TypeKey(Description, Size);
+        /// <summary>
+        /// The rule key: kind, the system of its KSIA layer, type ("pipe | Ss_70_30_50 | MV 5X3 WAY DUCT BANK TYPE-1"). The
+        /// layer's system keeps MV and LV parts that share a catalogue description apart (review finding 2026-11-25).
+        /// </summary>
+        public string Key => Kind + " | " + (PsetLogic.SsFromLayer(Layer) is string ss ? ss + " | " : "") + LayerRules.TypeKey(Description, Size);
     }
 
     /// <summary>
@@ -86,6 +89,7 @@ namespace C3DProTools.Features.PropertySets
         public static List<PsetPart> ReadParts(Transaction tr, Database db, ICollection<string> networks)
         {
             var list = new List<PsetPart>();
+            Unreadable = 0;
             CivilDocument civil = CivilDocument.GetCivilDocument(db);
             bool Wanted(string n) => networks == null || networks.Contains(n, StringComparer.OrdinalIgnoreCase);
             // A part Civil 3D cannot read (dead data-shortcut networks throw "Retrieve attribute failed") is left out.
@@ -414,6 +418,7 @@ namespace C3DProTools.Features.PropertySets
                 }
             }
             else if (!string.IsNullOrEmpty(s.UniclassFolder)) notes.AppendLine($"  Uniclass folder not found: {s.UniclassFolder}");
+            if (!string.IsNullOrEmpty(s.BoundaryPath) && !File.Exists(s.BoundaryPath)) notes.AppendLine($"  Plot boundary not found: {s.BoundaryPath} (BOQ codes are not written)");
             if (File.Exists(s.BoundaryPath))
             {
                 try { src.Boundary = ReadBoundary(s.BoundaryPath, s.BoundaryLayer); }
@@ -494,17 +499,22 @@ namespace C3DProTools.Features.PropertySets
         public static string Fill(Document doc, PsetSettings s, Sources src)
         {
             Database db = doc.Database;
-            int changed = 0, same = 0, noRule = 0, noSet = 0, outside = 0;
+            int changed = 0, same = 0, noRule = 0, noSet = 0, outside = 0, unreadable = 0;
             var noRuleTypes = new SortedSet<string>();
             var noDesc = new SortedSet<string>();
             using (doc.LockDocument())
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
                 Dictionary<string, ObjectId> have = Definitions(tr, db);
-                foreach (PsetPart p in ReadParts(tr, db, s.Networks))
+                List<PsetPart> parts = ReadParts(tr, db, s.Networks);
+                unreadable = Unreadable;
+                foreach (PsetPart p in parts)
                 {
                     PsetRule r = s.RuleFor(p.Key);
                     if (r == null) { noRule++; noRuleTypes.Add(p.Key); continue; }
+                    // A boundary that was set but cannot be read leaves the BOQ field as it is: guessing "inside" would
+                    // overwrite outside items (review finding 2026-11-25).
+                    bool boundaryMissing = !string.IsNullOrEmpty(s.BoundaryPath) && src.Boundary == null;
                     bool inPlot = src.Boundary == null || PsetLogic.Inside(src.Boundary, p.X, p.Y);
                     if (!inPlot) outside++;
                     string Desc(string code)
@@ -519,7 +529,7 @@ namespace C3DProTools.Features.PropertySets
                         [Ksi.EfCode] = r.Ef, [Ksi.EfDesc] = Desc(r.Ef),
                         [Ksi.SsCode] = r.Ss, [Ksi.SsDesc] = Desc(r.Ss),
                         [Ksi.PrCode] = r.Pr, [Ksi.PrDesc] = Desc(r.Pr),
-                        [Ksi.Boq] = PsetLogic.BoqValue(inPlot ? r.BoqInside : r.BoqOutside),
+                        [Ksi.Boq] = boundaryMissing ? null : PsetLogic.BoqValue(inPlot ? r.BoqInside : r.BoqOutside),
                         [Ksi.Nrm] = r.Nrm,
                         [Ksi.Engineering] = r.Engineering,
                     };
@@ -539,6 +549,7 @@ namespace C3DProTools.Features.PropertySets
             var sb = new StringBuilder("Fill:\n");
             sb.AppendLine($"  {changed} parts changed, {same} already right, {outside} outside the NCRD plot (outside items)");
             if (noSet > 0) sb.AppendLine($"  {noSet} parts lack a set (run Attach)");
+            if (unreadable > 0) sb.AppendLine($"  {unreadable} parts or networks could not be read by Civil 3D: not filled, not checked");
             if (noRule > 0) sb.AppendLine($"  {noRule} parts of types with no rule: {string.Join("; ", noRuleTypes)}");
             if (noDesc.Count > 0) sb.AppendLine($"  Codes not in the Uniclass tables (description left): {string.Join(", ", noDesc)}");
             return sb.ToString();
@@ -628,11 +639,17 @@ namespace C3DProTools.Features.PropertySets
         // 7. A new BOQ: follow the rules' items
         // =====================================================================================
 
-        /// <summary>Follows every rule item into the new BOQ; with <paramref name="apply"/> the rules take the new items.</summary>
-        public static string FollowBoq(PsetSettings s, IList<BoqItem> boq, bool apply)
+        /// <summary>
+        /// Follows every rule item into the new BOQ. The rules take the new items only when every item was found
+        /// (<paramref name="unresolved"/> = 0): an item that was removed or rewritten is never kept under its old number
+        /// (review finding 2026-11-25).
+        /// </summary>
+        public static string FollowBoq(PsetSettings s, IList<BoqItem> boq, bool apply, out int unresolved)
         {
             var log = new StringBuilder();
             int same = 0;
+            var moves = new List<(List<BoqItem> list, int i, BoqItem now)>();
+            unresolved = 0;
             foreach (PsetRule r in s.Rules)
                 foreach (List<BoqItem> items in new[] { r.BoqInside, r.BoqOutside })
                     for (int i = 0; i < items.Count; i++)
@@ -640,9 +657,11 @@ namespace C3DProTools.Features.PropertySets
                         (BoqItem now, string change) = PsetLogic.Follow(items[i], boq);
                         if (change == null) { same++; continue; }
                         log.AppendLine($"  {r.Key}: {change}");
-                        if (apply && now != null) items[i] = now;
+                        if (now == null) unresolved++; else moves.Add((items, i, now));
                     }
-            return $"BOQ: {same} items unchanged" + (log.Length > 0 ? ", changes:\n" + log : ".\n");
+            if (apply && unresolved == 0) foreach ((List<BoqItem> list, int i, BoqItem now) in moves) list[i] = now;
+            return $"BOQ: {same} items unchanged" + (log.Length > 0 ? ", changes:\n" + log : ".\n") +
+                   (unresolved > 0 ? $"  {unresolved} items could not be followed: set them in the rules first. Nothing was changed.\n" : "");
         }
     }
 }

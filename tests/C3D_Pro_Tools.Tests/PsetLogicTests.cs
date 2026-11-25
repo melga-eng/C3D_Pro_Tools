@@ -170,6 +170,16 @@ public class PsetLogicTests
         Assert.Equal("6.1.01: CESMM ref K545.1 -> K545.2", result.change);
     }
 
+    [Fact]   // review finding 2026-11-25: the duct item moved, its bed-and-surround twin (same text) took its old number
+    public void Follow_does_not_swap_a_duct_item_with_its_surround_twin()
+    {
+        BoqItem duct = Item("6.1.01", "Type 1 MV duct bank", "K545.1");
+        var boq = new List<BoqItem> { Item("6.1.01", "Type 1 MV duct bank", "L541.1"), Item("6.9.01", "Type 1 MV duct bank", "K545.1") };
+        (BoqItem now, string change) = PsetLogic.Follow(duct, boq);
+        Assert.Equal("6.9.01", now.Item);
+        Assert.Contains("renumbered", change);
+    }
+
     [Fact]   // was a BUG skip (Codex, 2026-11-25): the Activity ID column is now found by its heading
     public void Original_programme_workbook_finds_the_Activity_ID_column()
     {

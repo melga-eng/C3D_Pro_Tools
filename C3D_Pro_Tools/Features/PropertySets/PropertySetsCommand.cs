@@ -64,7 +64,8 @@ namespace C3DProTools.Features.PropertySets
                 {
                     List<BoqItem> boq = PsetLogic.ParseBoq(XlsxReader.Read(arg).SelectMany(x => x.rows));
                     if (boq.Count == 0) throw new InvalidOperationException($"no pay items found in {arg}");
-                    log.Append(PropertySetsOp.FollowBoq(s, boq, apply: true));
+                    log.Append(PropertySetsOp.FollowBoq(s, boq, apply: true, out int unresolved));
+                    if (unresolved > 0) throw new InvalidOperationException("the new BOQ was not taken");
                     s.BoqPath = arg;
                     PropertySetsOp.Save(doc, s);
                     src = PropertySetsOp.ReadSources(s);
@@ -74,7 +75,8 @@ namespace C3DProTools.Features.PropertySets
                 if (mode == "Check" || mode == "All" || mode == "Report")
                 {
                     List<PropertySetsOp.Finding> f = PropertySetsOp.Check(doc.Database, s, src);
-                    log.AppendLine($"Check: {f.Select(x => x.Part.Id).Distinct().Count()} parts with problems, {f.Count} problems.");
+                    log.AppendLine($"Check: {f.Select(x => x.Part.Id).Distinct().Count()} parts with problems, {f.Count} problems." +
+                                   (PropertySetsOp.Unreadable > 0 ? $" {PropertySetsOp.Unreadable} parts or networks could not be read and were not checked." : ""));
                     foreach (IGrouping<string, PropertySetsOp.Finding> g in f.GroupBy(x => x.Part.Key + " :: " + x.Problem).OrderBy(g => g.Key))
                         log.AppendLine($"  {g.Count()} x {g.Key}");
                 }

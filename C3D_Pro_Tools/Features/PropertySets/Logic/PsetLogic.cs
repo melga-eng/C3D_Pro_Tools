@@ -127,10 +127,14 @@ namespace C3DProTools.Features.PropertySets
         /// </summary>
         public static (BoqItem now, string change) Follow(BoqItem old, IList<BoqItem> boq)
         {
+            // The CESMM ref is checked first: a duct item and its bed-and-surround twin share their text (review finding 2026-11-25).
+            BoqItem exact = boq.FirstOrDefault(b => b.Item == old.Item && b.Cesmm == old.Cesmm && Same(b.Description, old.Description));
+            if (exact != null) return (exact, null);
+            BoqItem moved = boq.FirstOrDefault(b => Same(b.Description, old.Description) && b.Cesmm == old.Cesmm);
+            if (moved != null) return (moved, $"{old.Item} renumbered to {moved.Item}");
             BoqItem same = boq.FirstOrDefault(b => b.Item == old.Item && Same(b.Description, old.Description));
-            if (same != null) return (same, same.Cesmm != old.Cesmm ? $"{old.Item}: CESMM ref {old.Cesmm} -> {same.Cesmm}" : null);
-            BoqItem moved = boq.FirstOrDefault(b => Same(b.Description, old.Description) && b.Cesmm == old.Cesmm)
-                            ?? (boq.Count(b => Same(b.Description, old.Description)) == 1 ? boq.First(b => Same(b.Description, old.Description)) : null);
+            if (same != null) return (same, $"{old.Item}: CESMM ref {old.Cesmm} -> {same.Cesmm}");
+            moved = boq.Count(b => Same(b.Description, old.Description)) == 1 ? boq.First(b => Same(b.Description, old.Description)) : null;
             if (moved != null) return (moved, $"{old.Item} renumbered to {moved.Item}");
             BoqItem byNo = boq.FirstOrDefault(b => b.Item == old.Item);
             if (byNo != null) return (null, $"{old.Item} text changed to \"{Short(byNo.Description)}\": check it");
