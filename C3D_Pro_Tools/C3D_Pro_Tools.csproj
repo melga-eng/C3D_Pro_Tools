@@ -65,6 +65,10 @@
 			<HintPath>$(AcadDir)Aca\AecBaseMgd.dll</HintPath>
 			<Private>False</Private>
 		</Reference>
+		<Reference Include="AecPropDataMgd">
+			<HintPath>$(AcadDir)Aca\AecPropDataMgd.dll</HintPath>
+			<Private>False</Private>
+		</Reference>
 		<Reference Include="AeccDbMgd">
 			<HintPath>$(AcadDir)C3D\AeccDbMgd.dll</HintPath>
 			<Private>False</Private>

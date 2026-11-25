@@ -69,6 +69,8 @@ Tests always run on copies.
 
 - TOP profile and encasement (your request 2026-11-22): follow the encasement with a vertical step at each end of a run, or the cable inside it (a setting). Merged 2026-11-22; needs your try.
 
+- Property Sets (your request 2026-11-25): KSIADC property sets imported, attached and filled from the BOQ, programme, Uniclass tables and plot boundary; Construction IDs by programme segment on chosen parts. Command line passes on the MV 460203 copy; window and IFC check next.
+
 ## Public release 1 (started 2026-11-19)
 
 First package for people outside the project, shared on LinkedIn: **Navisworks Import, Surface from Solids, Rebuild Network**.
