@@ -37,7 +37,7 @@ namespace C3DProTools.Features.PropertySets
         public static string SetOf(string field) => field.StartsWith("KSI_AM_") ? OpsSet : DescSet;
 
         /// <summary>The fields read and shown per part (filled or not).</summary>
-        public static readonly string[] Shown = { EfCode, EfDesc, SsCode, SsDesc, PrCode, PrDesc, DataClassCode, DataClassDesc, Boq, Nrm, Engineering, Procurement, Construction, Handover, InterfaceTag };
+        public static readonly string[] Shown = { EfCode, EfDesc, SsCode, SsDesc, PrCode, PrDesc, DataClassCode, DataClassDesc, Boq, Nrm, Engineering, Procurement, Construction, Handover, InterfaceTag, WbsCode };
 
         /// <summary>
         /// The fields a shop drawing must have filled (EIR Appendix S at SDR). Left empty by decision: asset fields, Procurement,
@@ -341,7 +341,7 @@ namespace C3DProTools.Features.PropertySets
             string k = (key ?? "").ToUpperInvariant();
             if (k.StartsWith("STRUCTURE")) return k.Contains("MANHOLE") || k.Contains("CHAMBER") || k.Contains("PIT") || k.Contains("HANDHOLE") ? "Pr_65_70_11_21" : null;
             if (k.Contains("DUCT BANK") || k.Contains("DUCTBANK") || Regex.IsMatch(k, @"\d\s*X\s*\d")) return "Pr_65_70_11_25";
-            if (k.Contains("CONDUIT") || k.Contains("DUCT")) return "Pr_65_70_11_62";
+            if (k.Contains("CONDUIT") || k.Contains("DUCT") || k.Contains("UPVC")) return "Pr_65_70_11_62";   // uPVC pipes of a cable network are its conduits
             return null;
         }
 
