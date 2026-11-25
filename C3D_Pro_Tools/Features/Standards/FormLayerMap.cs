@@ -31,7 +31,7 @@ namespace C3DProTools.Features.Standards
 
         private string NoteText() =>
             (_inBlocks.Checked ? "Objects in model, on sheets and inside the drawing's own blocks move (xref blocks never). "
-                               : "Objects drawn in model and on sheets move; what is inside blocks stays. ") +
+                               : "Objects drawn in model and on sheets move; what is inside blocks stays, except on bound xref layers, which merge whole into their XREF_ layer. ") +
             "Layers frozen in a viewport stay as they are. A layer emptied is deleted. Your choices are remembered for the next drawing. One UNDO.";
 
         public FormLayerMap(Document doc)

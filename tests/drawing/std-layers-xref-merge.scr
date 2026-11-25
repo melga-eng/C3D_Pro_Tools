@@ -1,0 +1,3 @@
+C3DPROSTANDARDS
+Layers
+(princ (strcat "\nLEFT " (itoa (progn (setq n 0 r (tblnext "LAYER" T)) (while r (if (wcmatch (cdr (assoc 2 r)) "*$#$*,*$##$*") (setq n (1+ n))) (setq r (tblnext "LAYER"))) n)) " bound layers left"))
