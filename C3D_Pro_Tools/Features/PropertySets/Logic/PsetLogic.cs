@@ -149,7 +149,7 @@ namespace C3DProTools.Features.PropertySets
         {
             string k = (key ?? "").ToUpperInvariant();
             bool structure = k.StartsWith("STRUCTURE");
-            string system = Regex.IsMatch(k, @"\bLV\b") ? "LV" : Regex.IsMatch(k, @"\bMV\b") ? "MV" : null;
+            string system = Regex.IsMatch(k, @"\bLV\b|LOW VOLTAGE") ? "LV" : Regex.IsMatch(k, @"\bMV\b|MEDIUM VOLTAGE") ? "MV" : null;
             Match t = Regex.Match(k, @"TYPE[\s\-]*0*(\d)\b|\bT0*(\d)\b");
             string type = t.Success ? (t.Groups[1].Success ? t.Groups[1].Value : t.Groups[2].Value) : null;
             Match w = Regex.Match(k, @"(\d+)\s*X\s*(\d+)");
@@ -200,11 +200,11 @@ namespace C3DProTools.Features.PropertySets
         {
             var list = new List<Activity>();
             var path = new List<(int indent, string name)>();
-            bool header = false;
+            int col = -1;   // the "Activity ID" column (B in the BL3.01 export: column A is empty)
             foreach (string[] r in rows)
             {
-                string a = r.ElementAtOrDefault(0) ?? "", b = (r.ElementAtOrDefault(1) ?? "").Trim();
-                if (!header) { if (a.Trim().Equals("Activity ID", StringComparison.OrdinalIgnoreCase)) header = true; continue; }
+                if (col < 0) { col = Array.FindIndex(r, c => (c ?? "").Trim().Equals("Activity ID", StringComparison.OrdinalIgnoreCase)); continue; }
+                string a = r.ElementAtOrDefault(col) ?? "", b = (r.ElementAtOrDefault(col + 1) ?? "").Trim();
                 if (a.Trim().Length == 0) continue;
                 int indent = a.Length - a.TrimStart(' ').Length;
                 string name = a.Trim();
@@ -234,7 +234,9 @@ namespace C3DProTools.Features.PropertySets
         {
             string g = a.Group.ToUpperInvariant(), n = a.Name.ToUpperInvariant();
             if (g.Contains("CABLE") || n.Contains("CABLE PULLING") || n.StartsWith("INSTALLATION OF CABLE")) return false;
-            if (g.Contains("BACKFILL") || g.Contains("FINISH")) return true;
+            // The shared finishes: each takes the steps that name it ("Waterproofing of Manholes & duct banks" both, "Cover
+            // installation of Manholes" the manholes only).
+            if (g.Contains("BACKFILL") || g.Contains("FINISH")) return structure ? n.Contains("MANHOLE") : n.Contains("DUCT");
             return structure ? g.Contains("MANHOLE") || n.Contains("MANHOLE") : g.Contains("DUCT") || n.Contains("DUCT") || n.Contains("CONDUIT");
         }
 
@@ -251,7 +253,7 @@ namespace C3DProTools.Features.PropertySets
         {
             string k = (key ?? "").ToUpperInvariant();
             bool structure = k.StartsWith("STRUCTURE");
-            string system = Regex.IsMatch(k, @"\bLV\b") ? "LOW VOLTAGE" : Regex.IsMatch(k, @"\bMV\b") ? "MEDIUM VOLTAGE" : Regex.IsMatch(k, @"\bICT\b|\bIC-") ? "ICT" : null;
+            string system = Regex.IsMatch(k, @"\bLV\b|LOW VOLTAGE") ? "LOW VOLTAGE" : Regex.IsMatch(k, @"\bMV\b|MEDIUM VOLTAGE") ? "MEDIUM VOLTAGE" : Regex.IsMatch(k, @"\bICT\b|\bIC-") ? "ICT" : null;
             if (system == null) return null;
             string areaKey = Regex.Replace((area ?? "").ToUpperInvariant(), @"\s+", " ").Trim();
             var pool = activities.Where(a => a.Name.StartsWith("Submission of", StringComparison.OrdinalIgnoreCase)

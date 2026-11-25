@@ -170,7 +170,7 @@ public class PsetLogicTests
         Assert.Equal("6.1.01: CESMM ref K545.1 -> K545.2", result.change);
     }
 
-    [Fact(Skip = "BUG: ParseProgramme on the original BL3.01 workbook returns 0 activities; expected 11308 (Activity ID is in column B).")]
+    [Fact]   // was a BUG skip (Codex, 2026-11-25): the Activity ID column is now found by its heading
     public void Original_programme_workbook_finds_the_Activity_ID_column()
     {
         if (!File.Exists(ProgrammePath)) return;
@@ -200,7 +200,7 @@ public class PsetLogicTests
         var sample = segment.activities.Where(a => Enumerable.Range(112, 8).Any(i => a.Id == $"CR3.C.MV.P23.N.L.{i}")).ToList();
         ActivityIds(sample, 112, 113, 114, 115, 116, 117, 118, 119);
         ActivityIds(segment.activities.Where(a => PsetLogic.TakesByDefault(a, true)), 112, 113, 114, 115, 116, 117, 118, 119);
-        ActivityIds(sample.Where(a => PsetLogic.TakesByDefault(a, false)), 117, 118, 119);
+        ActivityIds(sample.Where(a => PsetLogic.TakesByDefault(a, false)), 117, 119);   // 118 is the manhole cover
     }
 
     [Fact]
@@ -251,8 +251,10 @@ public class PsetLogicTests
     [InlineData("Duct bank", "Excavation of duct banks", true, false)]
     [InlineData("Manholes", "Excavation of Manholes", true, true)]
     [InlineData("Manholes", "Excavation of Manholes", false, false)]
-    [InlineData("Backfill/ Finishes/ Cover Slab", "Cover installation of Manholes", false, true)]
+    [InlineData("Backfill/ Finishes/ Cover Slab", "Cover installation of Manholes", false, false)]   // a duct bank has no cover (2026-11-25)
     [InlineData("Backfill/ Finishes/ Cover Slab", "Cover installation of Manholes", true, true)]
+    [InlineData("Backfill/ Finishes/ Cover Slab", "Backfilling of Manholes & duct banks", false, true)]
+    [InlineData("Backfill/ Finishes/ Cover Slab", "Backfilling of Manholes & duct banks", true, true)]
     [InlineData("Cable Installation", "Excavation of duct banks", false, false)]
     [InlineData("Cable Installation", "Manhole work", true, false)]
     public void Default_activity_selection_respects_work_group(string group, string name, bool structure, bool expected) =>
