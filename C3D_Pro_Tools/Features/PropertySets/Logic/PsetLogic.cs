@@ -7,27 +7,42 @@ using System.Text.RegularExpressions;
 
 namespace C3DProTools.Features.PropertySets
 {
-    /// <summary>The KSIADC property set and field names (template "KSIADC C3D Template", 3 June 2026).</summary>
+    /// <summary>
+    /// The KSIADC property set and field names (template "KSIADC C3D Template-9 sep 2026"): two sets. Element Description
+    /// (almost every object, pipes too) holds classification, cost and the activity IDs; Element Operations (structures and
+    /// appurtenances) the asset fields. The 3 June template's four sets are moved into these and deleted.
+    /// </summary>
     internal static class Ksi
     {
-        public const string AssetSet = "Asset Management", ClassSet = "Classification", CostSet = "Cost & Estimating", PlanSet = "Planning and Monitoring";
-        public static readonly string[] Sets = { AssetSet, ClassSet, CostSet, PlanSet };
-        /// <summary>The sets the template attaches to structures only, extended here to pipes and pressure pipes (your choice a, 2026-11-25).</summary>
-        public static readonly string[] ExtendedSets = { CostSet, PlanSet };
+        public const string DescSet = "Element Description", OpsSet = "Element Operations";
+        public static readonly string[] Sets = { DescSet, OpsSet };
+        /// <summary>The 3 June 2026 template's sets: their values move to the new sets by field name, then they are deleted.</summary>
+        public static readonly string[] OldSets = { "Asset Management", "Classification", "Cost & Estimating", "Planning and Monitoring" };
+        /// <summary>Sets holding cost and activity fields: made to apply to pipes when a template leaves them out (your choice a, 2026-11-25).</summary>
+        public static readonly string[] ExtendedSets = { DescSet };
         public static readonly string[] PipeClasses = { "AeccDbPipe", "AeccDbPressurePipe" };
+        // Kept for code that names a set (Assign writes the construction field).
+        public const string PlanSet = DescSet;
 
         public const string EfCode = "KSI_CL_Uniclass 2015 EF Code", EfDesc = "KSI_CL_Uniclass 2015 EF Description";
         public const string SsCode = "KSI_CL_Uniclass 2015 Ss Code", SsDesc = "KSI_CL_Uniclass 2015 Ss Description";
         public const string PrCode = "KSI_CL_Uniclass 2015 Pr Code", PrDesc = "KSI_CL_Uniclass 2015 Pr Description";
         public const string Boq = "KSI_CE_BOQ Code", Nrm = "KSI_CE_NRM Code";
         public const string Engineering = "KSI_PM_Engineering Activity ID", Procurement = "KSI_PM_Procurement Activity ID";
-        public const string Construction = "KSI_PM_Construction Activity ID", Tc = "KSI_PM_TC Activity ID";
+        public const string Construction = "KSI_PM_Construction Activity ID", Handover = "KSI_PM_Handover Activity ID";
+        public const string DataClassCode = "KSI_CL_Data Classification Code", DataClassDesc = "KSI_CL_Data Classification Description", InterfaceTag = "KSI_Interface Tag";
+        public const string AssetId = "KSI_AM_Unique Asset ID", Maintainable = "KSI_AM_Maintainable Asset", WbsCode = "KSI_AM_WBS Code";
 
         /// <summary>Which set holds a field.</summary>
-        public static string SetOf(string field) =>
-            field.StartsWith("KSI_CL_") ? ClassSet : field.StartsWith("KSI_CE_") ? CostSet : field.StartsWith("KSI_PM_") ? PlanSet : AssetSet;
+        public static string SetOf(string field) => field.StartsWith("KSI_AM_") ? OpsSet : DescSet;
 
-        /// <summary>The fields a shop drawing must have filled (EIR Appendix S at SDR; Asset Management, Procurement and T&amp;C left empty by decision).</summary>
+        /// <summary>The fields read and shown per part (filled or not).</summary>
+        public static readonly string[] Shown = { EfCode, EfDesc, SsCode, SsDesc, PrCode, PrDesc, DataClassCode, DataClassDesc, Boq, Nrm, Engineering, Procurement, Construction, Handover, InterfaceTag };
+
+        /// <summary>
+        /// The fields a shop drawing must have filled (EIR Appendix S at SDR). Left empty by decision: asset fields, Procurement,
+        /// Handover; not required until you say what they hold: Data Classification, Interface Tag (new in the 9 Sep template).
+        /// </summary>
         public static readonly string[] Required = { EfCode, EfDesc, SsCode, SsDesc, PrCode, PrDesc, Boq, Nrm, Engineering, Construction };
     }
 
@@ -67,6 +82,12 @@ namespace C3DProTools.Features.PropertySets
         public List<string> Networks { get; set; } = new List<string>();   // the networks this drawing fills (ours)
         public List<string> DeleteSets { get; set; } = new List<string>(); // old definitions to delete (CHE_*)
         public List<PsetRule> Rules { get; set; } = new List<PsetRule>();
+        /// <summary>The drawing with the taxiway centreline alignments (KSIA-NCR_ALIGNMENTS.dwg).</summary>
+        public string AlignmentsPath { get; set; } = "";
+        /// <summary>Programme taxiway name -> alignment and station shift, learned from parts you assigned by hand.</summary>
+        public List<TaxiwayKey> Keys { get; set; } = new List<TaxiwayKey>();
+        /// <summary>The farthest a part may be from its taxiway's alignment to be placed automatically (m).</summary>
+        public double MaxOffset { get; set; } = 150;
 
         private static readonly JsonSerializerOptions Options = new JsonSerializerOptions { WriteIndented = false };
         public string Write() => JsonSerializer.Serialize(this, Options);

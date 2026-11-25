@@ -91,6 +91,8 @@ Tasks 2 to 6 come after the 1.0 release, as 1.1.
 
 ## Later (not before release 4)
 
+- C3D object naming check (client guideline draft §3, EIR §9.6, e.g. INF-ALI-PRO-...): from the Infrastructure Modelling Construction Guideline draft, 2026-11-25.
+
 - Crossings engine and model health checks
 - Issues list
 - Other networks' rule sets (MV, LV, fence lighting, navaids, MET)

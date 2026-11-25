@@ -35,7 +35,7 @@ namespace C3DProTools.Features.PropertySets
             if (doc == null) return;
             Editor ed = doc.Editor;
             var kw = new PromptKeywordOptions("\nProperty sets") { AllowNone = true };
-            foreach (string k in new[] { "Files", "Import", "Attach", "Rules", "Fill", "All", "Check", "Report", "Assign", "Boq" }) kw.Keywords.Add(k);
+            foreach (string k in new[] { "Files", "Import", "Attach", "Rules", "Fill", "All", "Check", "Report", "Assign", "Auto", "AutoApply", "Boq" }) kw.Keywords.Add(k);
             kw.Keywords.Default = "Report";
             PromptResult kr = ed.GetKeywords(kw);
             if (kr.Status != PromptStatus.OK && kr.Status != PromptStatus.None) return;
@@ -75,6 +75,11 @@ namespace C3DProTools.Features.PropertySets
                     log.Append(PropertySetsOp.Fill(doc, s, src));
                 }
                 if (mode == "Assign") log.Append(Assign(doc, s, src, arg));
+                if (mode == "Auto" || mode == "AutoApply")
+                {
+                    log.Append(PropertySetsOp.AutoConstruction(doc, s, src, apply: mode == "AutoApply"));
+                    PropertySetsOp.Save(doc, s);   // the learned key is kept in the drawing
+                }
                 if (mode == "Check" || mode == "All" || mode == "Report")
                 {
                     List<PropertySetsOp.Finding> f = PropertySetsOp.Check(doc.Database, s, src);
@@ -127,6 +132,8 @@ namespace C3DProTools.Features.PropertySets
                     case "boundarylayer": s.BoundaryLayer = v; break;
                     case "area": s.EngineeringArea = v; break;
                     case "networks": s.Networks = v.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList(); break;
+                    case "alignments": s.AlignmentsPath = v; break;
+                    case "maxoffset": s.MaxOffset = double.Parse(v, System.Globalization.CultureInfo.InvariantCulture); break;
                     case "delete": s.DeleteSets = v.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList(); break;
                     default: throw new InvalidOperationException($"unknown setting \"{k}\"");
                 }
@@ -136,6 +143,13 @@ namespace C3DProTools.Features.PropertySets
         /// <summary>Assign: the segment whose name contains the text; the selected parts (or, with none selected, every part of the filled networks).</summary>
         private static string Assign(Document doc, PsetSettings s, PropertySetsOp.Sources src, string segmentText)
         {
+            // "segment | name, name": only the parts of those names (drawing tests), else the selection or every part.
+            string[] names = null;
+            if (segmentText.Contains("|"))
+            {
+                names = segmentText.Substring(segmentText.IndexOf('|') + 1).Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+                segmentText = segmentText.Substring(0, segmentText.IndexOf('|')).Trim();
+            }
             List<(string segment, List<Activity> activities)> segs = PsetLogic.Segments(src.Programme)
                 .Where(x => x.segment.IndexOf(segmentText, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
             if (segs.Count == 0) return $"Assign: no programme segment contains \"{segmentText}\". Nothing was changed.\n";
@@ -144,7 +158,10 @@ namespace C3DProTools.Features.PropertySets
             List<ObjectId> ids;
             PromptSelectionResult sel = null;
             try { sel = doc.Editor.SelectImplied(); } catch (Autodesk.AutoCAD.Runtime.Exception) { /* no pick set (background console) */ }
-            if (sel != null && sel.Status == PromptStatus.OK) ids = sel.Value.GetObjectIds().ToList();
+            if (names != null)
+                using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
+                { ids = PropertySetsOp.ReadParts(tr, doc.Database, s.Networks).Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).Select(p => p.Id).ToList(); tr.Commit(); }
+            else if (sel != null && sel.Status == PromptStatus.OK) ids = sel.Value.GetObjectIds().ToList();
             else
                 using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
                 { ids = PropertySetsOp.ReadParts(tr, doc.Database, s.Networks).Select(p => p.Id).ToList(); tr.Commit(); }

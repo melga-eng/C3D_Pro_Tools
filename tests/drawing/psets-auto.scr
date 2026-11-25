@@ -1,0 +1,14 @@
+C3DPROPSET
+Files
+template=D:\Pinnacle Working Files\_General Files\00-KSIA Project Document\KSIADC C3D Template-9 sep 2026.dwg;boq=D:\Pinnacle Working Files\_General Files\00-KSIA Project Document\BOQ\AF00020136002D-C00002-JCB-ZZ-BOQ-ZZ-000103-N3.xlsx;programme=D:\Pinnacle Working Files\_General Files\00-KSIA Project Document\Approved Baseline BL3.01.xlsx;uniclass=D:\Pinnacle Working Files\_General Files\00-KSIA Project Document\UNICLASS-All_2026-10;boundary=D:\Pinnacle Working Files\_General Files\XREF\XREF-KSIA-PLOT_BOUNDARY.dwg;alignments=D:\Pinnacle Working Files\_General Files\XREF\KSIA-NCR_ALIGNMENTS.dwg;area=Center Airside;networks=IF-PIN-DUCTBANK-NCRD-MV-CENTRAL,End_Connection-Manholes;delete=00?_*
+C3DPROPSET
+All
+C3DPROPSET
+Assign
+MV Network > Along Txwy. L - 2650 to 3000|EL-MVDCT-124-T1-002,EL-MVDCT-124-T1-003,EL-MVDCT-124-T1-004,EL-MVDCT-124-T1-005,EL-MVDCT-124-T1-006,EL-MVDCT-124-T1-011,EL-MVDCT-124-T1-012,EL-MVDCT-124-T1-013,EL-MVDCT-124-T1-014,EL-MVDCT-124-T2-007,EL-MVDCT-124-T2-008,EL-MVDCT-124-T2-009,EL-MVDCT-124-T2-010,IF-STR-MVALMH-T1-0107,IF-STR-MVALMH-T1-057,IF-STR-MVALMH-T1-058,IF-STR-MVALMH-T1-058A,IF-STR-MVALMH-T1-085
+C3DPROPSET
+Auto
+C3DPROPSET
+AutoApply
+C3DPROPSET
+Report
