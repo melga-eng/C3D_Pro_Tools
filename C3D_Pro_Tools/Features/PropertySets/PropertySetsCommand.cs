@@ -86,6 +86,7 @@ namespace C3DProTools.Features.PropertySets
                 if (mode == "Report")
                 {
                     log.AppendLine($"Networks filled: {(s.Networks.Count == 0 ? "(none chosen)" : string.Join(", ", s.Networks))}");
+                    log.AppendLine("Networks in the drawing: " + string.Join(", ", PropertySetsOp.Networks(doc.Database).Select(n => $"{n.name} ({n.parts})")));
                     foreach (PsetRule r in s.Rules)
                         log.AppendLine($"  rule {r.Key}: EF {r.Ef}, Ss {r.Ss}, Pr {r.Pr}, BOQ {PsetLogic.BoqValue(r.BoqInside)} / outside {PsetLogic.BoqValue(r.BoqOutside)}, NRM {r.Nrm}, Eng {r.Engineering}");
                     // One part of each type as the drawing holds it (what Navisworks and the IFC export will read).

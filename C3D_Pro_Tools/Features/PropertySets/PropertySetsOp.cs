@@ -93,12 +93,12 @@ namespace C3DProTools.Features.PropertySets
             CivilDocument civil = CivilDocument.GetCivilDocument(db);
             bool Wanted(string n) => networks == null || networks.Contains(n, StringComparer.OrdinalIgnoreCase);
             // A part Civil 3D cannot read (dead data-shortcut networks throw "Retrieve attribute failed") is left out.
-            void Try(Func<PsetPart> read) { try { list.Add(read()); } catch (Autodesk.AutoCAD.Runtime.Exception) { Unreadable++; } }
+            void Try(Func<PsetPart> read) { try { list.Add(read()); } catch (System.Exception) { Unreadable++; } }
             foreach (ObjectId nid in civil.GetPipeNetworkIds())
             {
                 string name;
                 CivilDb.Network net;
-                try { net = (CivilDb.Network)tr.GetObject(nid, OpenMode.ForRead); name = net.Name; } catch (Autodesk.AutoCAD.Runtime.Exception) { Unreadable++; continue; }
+                try { net = (CivilDb.Network)tr.GetObject(nid, OpenMode.ForRead); name = net.Name; } catch (System.Exception) { Unreadable++; continue; }
                 if (!Wanted(name)) continue;
                 foreach (ObjectId id in net.GetStructureIds())
                     Try(() =>
@@ -117,7 +117,7 @@ namespace C3DProTools.Features.PropertySets
             {
                 string name;
                 CivilDb.PressurePipeNetwork net;
-                try { net = (CivilDb.PressurePipeNetwork)tr.GetObject(nid, OpenMode.ForRead); name = net.Name; } catch (Autodesk.AutoCAD.Runtime.Exception) { Unreadable++; continue; }
+                try { net = (CivilDb.PressurePipeNetwork)tr.GetObject(nid, OpenMode.ForRead); name = net.Name; } catch (System.Exception) { Unreadable++; continue; }
                 if (!Wanted(name)) continue;
                 void Add(ObjectIdCollection ids, string kind)
                 {
@@ -145,9 +145,15 @@ namespace C3DProTools.Features.PropertySets
         {
             using (Transaction tr = db.TransactionManager.StartOpenCloseTransaction())
             {
-                List<(string, int)> r = ReadParts(tr, db, null).GroupBy(p => p.Network).Select(g => (g.Key, g.Count())).OrderBy(g => g.Key).ToList();
+                // Every network by name, also one whose parts Civil 3D cannot read (W-1 in 460203: 0 parts shown).
+                var counts = ReadParts(tr, db, null).GroupBy(p => p.Network).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+                CivilDocument civil = CivilDocument.GetCivilDocument(db);
+                var names = new SortedSet<string>(counts.Keys, StringComparer.OrdinalIgnoreCase);
+                foreach (ObjectId nid in civil.GetPipeNetworkIds().Cast<ObjectId>().Concat(civil.GetPressurePipeNetworkIds().Cast<ObjectId>()))
+                    try { names.Add(((Autodesk.AutoCAD.DatabaseServices.Entity)tr.GetObject(nid, OpenMode.ForRead)) is CivilDb.Network n ? n.Name : ((CivilDb.PressurePipeNetwork)tr.GetObject(nid, OpenMode.ForRead)).Name); }
+                    catch (System.Exception) { }
                 tr.Commit();
-                return r;
+                return names.Select(n => (n, counts.TryGetValue(n, out int c) ? c : 0)).ToList();
             }
         }
 
@@ -579,7 +585,7 @@ namespace C3DProTools.Features.PropertySets
                         if (o is CivilDb.Part gp) nets.Add(gp.NetworkName);
                         else if (o is CivilDb.PressurePart pp) nets.Add(pp.NetworkName);
                     }
-                    catch (Autodesk.AutoCAD.Runtime.Exception) { }
+                    catch (System.Exception) { }
                 List<PsetPart> all = ReadParts(tr, db, nets).Where(p => want.Contains(p.Id)).ToList();
                 skipped = want.Count - all.Count;
                 foreach (PsetPart p in all)
