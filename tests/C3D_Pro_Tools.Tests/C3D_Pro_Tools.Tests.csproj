@@ -18,6 +18,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<Compile Include="..\..\C3D_Pro_Tools\Features\PropertySets\Logic\**\*.cs" Link="Logic\PropertySets\%(RecursiveDir)%(Filename)%(Extension)" />
 		<Compile Include="..\..\C3D_Pro_Tools\AnnotLabelRules.cs" Link="Engine\AnnotLabelRules.cs" />
 		<Compile Include="..\..\C3D_Pro_Tools\CoverRoute.Model.cs" Link="Engine\CoverRoute.Model.cs" />
 		<Compile Include="..\..\C3D_Pro_Tools\CoverRules.cs" Link="Engine\CoverRules.cs" />
