@@ -43,7 +43,21 @@ namespace C3DProTools.Tests
         [InlineData("NCRD_ICT Network_N2 (AGC Modified)$0$C-ANNO-DIM", "XREF_C-ANNO-DIM")]
         [InlineData("A$0$B$1$O-Ss_50_35_06_14-M-IctManholeTypeC", "XREF_O-Ss_50_35_06_14-M-IctManholeTypeC")]
         [InlineData("C-Ss_55-M-Pipe", null)]
+        [InlineData("Tile 105$0$XREF_C-DUCT", "XREF_C-DUCT")]            // bound again after an earlier clean: XREF_ once
+        [InlineData("A$0$XREF_XREF_C-DUCT", "XREF_C-DUCT")]
         public void BoundXrefLayers(string layer, string expected) => Assert.Equal(expected, NamePrefix.XrefLayerName(layer));
+
+        [Theory]
+        [InlineData("XREF_XREF_C-DUCT", "XREF_C-DUCT")]                   // the doubled prefix you found
+        [InlineData("xref_XREF_XREF_C-DUCT", "XREF_C-DUCT")]
+        [InlineData("XREF_C-DUCT", null)]                                 // already right
+        [InlineData("C-DUCT", null)]
+        public void XrefPrefixOnce(string layer, string expected) => Assert.Equal(expected, NamePrefix.XrefTarget(layer));
+
+        [Theory]
+        [InlineData("KSIA_KSIA_SCALE-DYN", "KSIA_SCALE-DYN")]
+        [InlineData("JCB-KSIA_KSIA_Legend", "KSIA_Legend")]
+        public void KsiaPrefixOnce(string name, string expected) => Assert.Equal(expected, NamePrefix.Proposed(name));
 
         [Theory]
         [InlineData("JCB-TTB_KSIAATTRIBUTES_A1", "KSIA_TTB_KSIAATTRIBUTES_A1", true)]

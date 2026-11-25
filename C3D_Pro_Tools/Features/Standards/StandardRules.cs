@@ -28,6 +28,13 @@ namespace C3DProTools.Features.Standards
         /// <summary>A layer line weight (hundredths of a mm; negative: by layer, by block, default) the standard allows; the defaults are not judged.</summary>
         public static bool LineWeightAllowed(int hundredths) => hundredths < 0 || LineWeights.Contains(hundredths);
 
+        /// <summary>
+        /// The allowed width nearest to <paramref name="hundredths"/>; a tie goes to the thinner one (your rule, 2026-11-25:
+        /// 0.30 -> 0.25, 0.60 -> 0.50). Defaults (negative) are kept.
+        /// </summary>
+        public static int NearestLineWeight(int hundredths) =>
+            hundredths < 0 ? hundredths : LineWeights.OrderBy(w => Math.Abs(w - hundredths)).ThenBy(w => w).First();
+
         /// <summary>"allowed", "not preferred" or "not allowed" for a viewport at 1:<paramref name="denominator"/> (within 0.5 %).</summary>
         public static string ScaleState(double denominator)
         {

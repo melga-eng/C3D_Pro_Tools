@@ -33,7 +33,9 @@ namespace C3DProTools.Features.Standards
             !string.IsNullOrEmpty(name) && name != "0" && !name.Equals("Defpoints", StringComparison.OrdinalIgnoreCase) &&
             (Contains(template, name) || Standard.IsMatch(name) ||
              // Bound xref layers kept as XREF_[layer name] (your rule, 2026-11-24).
-             (name.StartsWith(NamePrefix.XrefLayer, StringComparison.OrdinalIgnoreCase) && name.Length > NamePrefix.XrefLayer.Length && !Bound.IsMatch(name)));
+             // once: XREF_XREF_name is not (it goes to XREF_name).
+             (name.StartsWith(NamePrefix.XrefLayer, StringComparison.OrdinalIgnoreCase) && name.Length > NamePrefix.XrefLayer.Length && !Bound.IsMatch(name) &&
+              NamePrefix.XrefTarget(name) == null));
 
         public sealed class Suggestion
         {
@@ -48,12 +50,10 @@ namespace C3DProTools.Features.Standards
             string inner = layer ?? "";
             MatchCollection bound = Bound.Matches(inner);
             bool isBound = bound.Count > 0;
-            if (isBound)
-            {
-                // A bound xref layer is named XREF_[its layer name] (your rule, 2026-11-24).
-                string xref = NamePrefix.XrefLayerName(layer);
-                if (xref != null) return new Suggestion { Layer = layer, Target = xref, Sure = true, Why = "bound xref layer: XREF_ and its own name" };
-            }
+            // A bound xref layer is named XREF_[its layer name] (your rule, 2026-11-24), with XREF_ once.
+            string xref = NamePrefix.XrefTarget(layer);
+            if (xref != null)
+                return new Suggestion { Layer = layer, Target = xref, Sure = true, Why = isBound ? "bound xref layer: XREF_ and its own name" : "XREF_ written twice: once" };
 
             string target = MeaningMatch(inner, layer, template);
             return new Suggestion

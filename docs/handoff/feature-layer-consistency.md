@@ -1,0 +1,4 @@
+﻿- Branch `feature/layer-consistency`: XREF_ / KSIA_ prefixes written once (XREF_XREF_ merged into XREF_); line weights fixable in Drawing Standards (nearest allowed, tie thinner); new Layer Manager window + `C3DPROLAYERMGR` (replaces the Layer names window).
+- Checked: `layer-manager.scr`, `std-layers-xref-once.scr`, `std-layers-xref-merge.scr` on IFC 462124 copy; `std-layers-map-blocks.scr` (switch on) on TEST DRAWING copy; 1063 unit tests incl. LayerManagerRulesTests.
+- Review: Codex found 3 (actions on the wrong drawing after a switch, a source frozen in a viewport since reading, sheet viewports not counted / merged); all fixed and retested.
+- Not checked: the window itself (no test drives it); merging a layer that carries sheet viewports (no viewport made in the test); Civil 3D styles that reference a merged layer keep it (purge says in use) - reported "kept".

@@ -14,6 +14,22 @@ namespace C3DProTools.Tests
         [InlineData(-3, true)]
         public void Line_weights_follow_STD_8(int lw, bool ok) => Assert.Equal(ok, StandardRules.LineWeightAllowed(lw));
 
+        [Theory]   // nearest allowed width, a tie to the thinner (your rule, 2026-11-25)
+        [InlineData(0, 5)]
+        [InlineData(9, 5)]
+        [InlineData(15, 13)]
+        [InlineData(20, 18)]
+        [InlineData(30, 25)]
+        [InlineData(40, 35)]
+        [InlineData(53, 50)]
+        [InlineData(60, 50)]
+        [InlineData(80, 70)]
+        [InlineData(120, 100)]
+        [InlineData(211, 200)]
+        [InlineData(35, 35)]
+        [InlineData(-3, -3)]
+        public void Line_weights_fixed_to_nearest_tie_thinner(int lw, int expected) => Assert.Equal(expected, StandardRules.NearestLineWeight(lw));
+
         [Theory]
         [InlineData(500, "allowed")]
         [InlineData(500.4, "allowed")]

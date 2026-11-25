@@ -45,9 +45,13 @@ namespace C3DProTools.Features.Standards
                 rest = m.Groups["rest"].Value.Trim();
                 changed = true;
             }
-            if (!changed || rest.Length == 0) return null;
-            Match own = Own.Match(rest);
-            string result = Ksia + (own.Success ? own.Groups["rest"].Value : rest);
+            if (rest.Length == 0) return null;
+            // The project's own prefix once: KSIA_KSIA_name (a name renamed twice) is KSIA_name.
+            int owns = 0;
+            for (Match own = Own.Match(rest); own.Success; own = Own.Match(rest)) { rest = own.Groups["rest"].Value; owns++; }
+            if (!changed && owns < 2) return null;
+            if (rest.Length == 0) return null;
+            string result = Ksia + rest;
             return result.Equals(name, StringComparison.Ordinal) ? null : result;
         }
 
@@ -63,8 +67,29 @@ namespace C3DProTools.Features.Standards
             MatchCollection bound = Bound.Matches(layer);
             if (bound.Count == 0) return null;
             Match last = bound[bound.Count - 1];
-            string inner = layer.Substring(last.Index + last.Length);
+            // A layer already named XREF_ (bound again from a drawing that had been cleaned) keeps one XREF_, never XREF_XREF_.
+            string inner = StripXref(layer.Substring(last.Index + last.Length));
             return inner.Length == 0 ? null : XrefLayer + inner;
+        }
+
+        /// <summary>
+        /// The XREF_ layer a layer belongs on: a bound xref layer, or a name with the prefix twice (XREF_XREF_name, from an earlier
+        /// rename); null for any other layer, including a correct XREF_name.
+        /// </summary>
+        public static string XrefTarget(string layer)
+        {
+            string bound = XrefLayerName(layer);
+            if (bound != null) return bound;
+            if (string.IsNullOrEmpty(layer) || !layer.StartsWith(XrefLayer + XrefLayer, StringComparison.OrdinalIgnoreCase)) return null;
+            string inner = StripXref(layer);
+            return inner.Length == 0 ? null : XrefLayer + inner;
+        }
+
+        private static string StripXref(string name)
+        {
+            string s = name ?? "";
+            while (s.StartsWith(XrefLayer, StringComparison.OrdinalIgnoreCase)) s = s.Substring(XrefLayer.Length);
+            return s;
         }
 
         /// <summary>The same block or style with or without its prefix changed (JCB-TTB_X and KSIA_TTB_X), so a saved name still finds it.</summary>

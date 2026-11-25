@@ -70,6 +70,9 @@ namespace C3DProTools.Tests
         {
             Assert.True(LayerSuggest.IsStandard("XREF_C-ANNO-DIM", Template));
             Assert.False(LayerSuggest.IsStandard("XREF_", Template));
+            Assert.False(LayerSuggest.IsStandard("XREF_XREF_C-ANNO-DIM", Template));   // doubled: goes to XREF_C-ANNO-DIM
+            Assert.Equal("XREF_C-ANNO-DIM", LayerSuggest.Suggest("XREF_XREF_C-ANNO-DIM", Template, new string[0]).Target);
+            Assert.True(LayerSuggest.Suggest("XREF_XREF_C-ANNO-DIM", Template, new string[0]).Sure);
         }
 
         [Theory]
