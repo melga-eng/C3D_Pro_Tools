@@ -308,8 +308,9 @@ namespace C3DProTools.Features.PropertySets
             if (old.Count == 0) return "";
             if (neu.Count == 0) return "  Old KSIADC sets kept: the new sets are not in the drawing.\n";
             var fieldsOf = neu.ToDictionary(kv => kv.Key, kv => new HashSet<string>(kv.Value.Definitions.Cast<PropertyDefinition>().Select(p => p.Name)));
-            int objects = 0, moved = 0, kept = 0;
+            int objects = 0, moved = 0, kept = 0, left = 0;
             var dropped = new SortedSet<string>();
+            var stillUsed = new HashSet<ObjectId>();
             var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
             foreach (ObjectId bid in bt)
             {
@@ -339,27 +340,38 @@ namespace C3DProTools.Features.PropertySets
                     objects++;
                     if (!o.IsWriteEnabled) o.UpgradeOpen();
                     HashSet<string> chain = ClassChain(o);
+                    bool stuck = false;   // a value that belongs in the new sets but has nowhere to go here
                     foreach ((string field, string value) in values)
                     {
                         string setName = fieldsOf.Where(kv => kv.Value.Contains(field)).Select(kv => kv.Key).FirstOrDefault();
-                        if (setName == null) { dropped.Add(field); continue; }
+                        if (setName == null)
+                        {
+                            // A field the 9 Sep template has (its set missing from the drawing) keeps the old set; one it
+                            // dropped (T&C Activity ID) is reported and let go (review finding: no value lost by accident).
+                            if (Ksi.Shown.Contains(field) || field.StartsWith("KSI_AM_")) stuck = true; else dropped.Add(field);
+                            continue;
+                        }
                         PropertySetDefinition nd = neu[setName];
                         PropertySet ns = SetOf(tr, o, nd.ObjectId, OpenMode.ForWrite);
                         if (ns == null)
                         {
-                            if (!AppliesTo(nd, chain)) { dropped.Add(field + " (set does not apply)"); continue; }
+                            if (!AppliesTo(nd, chain)) { stuck = true; continue; }
                             PropertyDataServices.AddPropertySet(o, nd.ObjectId);
                             ns = SetOf(tr, o, nd.ObjectId, OpenMode.ForWrite);
                         }
                         if (string.IsNullOrWhiteSpace(Value(ns, field))) { ns.SetAt(ns.PropertyNameToId(field), value); moved++; } else kept++;
                     }
+                    if (stuck) { left++; foreach (ObjectId d in oldDefs) stillUsed.Add(d); continue; }
                     foreach (ObjectId d in oldDefs.Distinct()) PropertyDataServices.RemovePropertySet(o, d);
                 }
             }
-            foreach (KeyValuePair<ObjectId, string> kv in old) tr.GetObject(kv.Key, OpenMode.ForWrite).Erase();
+            var deleted = new List<string>();
+            foreach (KeyValuePair<ObjectId, string> kv in old)
+                if (!stillUsed.Contains(kv.Key)) { tr.GetObject(kv.Key, OpenMode.ForWrite).Erase(); deleted.Add(kv.Value); }
             return $"  3 June sets moved to the 9 Sep sets: {objects} objects, {moved} values moved, {kept} kept (already set)" +
                    (dropped.Count > 0 ? $"; not in the new template, dropped: {string.Join(", ", dropped)}" : "") +
-                   $"; deleted {string.Join(", ", old.Values)}\n";
+                   (left > 0 ? $"; {left} objects keep their old sets (a value has no place in this drawing's new sets: bring in the full 9 Sep template)" : "") +
+                   (deleted.Count > 0 ? $"; deleted {string.Join(", ", deleted)}" : "") + "\n";
         }
 
         private static bool Like(string name, string pattern) =>
@@ -750,7 +762,13 @@ namespace C3DProTools.Features.PropertySets
                 TaxiwayKey have = s.Keys.FirstOrDefault(k => k.Taxiway == tw);
                 if (have != null && have.Confirmed) continue;
                 TaxiwayKey learned = AutoAssign.Learn(tw, assigned, lineList, s.MaxOffset, out string why);
-                if (learned == null) { log.AppendLine($"  Txwy. {tw}: not learned ({why})"); continue; }
+                if (learned == null)
+                {
+                    // Your picks now contradict the key learned before: it is dropped, never used (review finding).
+                    if (have != null) { s.Keys.Remove(have); log.AppendLine($"  Txwy. {tw}: the key learned before ({have.Alignment}, shift {have.Shift:0}) no longer fits your picks and was dropped"); }
+                    log.AppendLine($"  Txwy. {tw}: not learned ({why})");
+                    continue;
+                }
                 if (have != null) s.Keys.Remove(have);
                 s.Keys.Add(learned);
             }

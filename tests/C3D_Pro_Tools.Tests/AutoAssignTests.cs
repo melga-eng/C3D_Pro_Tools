@@ -347,4 +347,36 @@ public class AutoAssignTests
         Assert.Same(plain, result.seg);
         Assert.Null(result.why);
     }
+
+    // Review findings 2026-11-25 (Codex end review of the automatic assignment).
+
+    [Fact]
+    public void Place_leaves_a_part_whose_chainage_is_not_certain()
+    {
+        // One hand-picked run allows shifts 0..400: a part at station 2800 could be in 2650-3000 or 3000-3400.
+        var key = new TaxiwayKey { Taxiway = "L", Alignment = "P", Shift = 200, ShiftMin = 0, ShiftMax = 400, AirsideSign = 1 };
+        var result = AutoAssign.Place(Part(2800, 50), new[] { Segment("Along Txwy. L - 2650 to 3000"), Segment("Along Txwy. L - 3000 to 3400") },
+            new[] { key }, new Dictionary<string, AlignmentLine> { ["P"] = Straight() }, maxOffset: 100);
+
+        Assert.Null(result.seg);
+        Assert.Contains("not certain", result.why);
+    }
+
+    [Fact]
+    public void Place_never_places_a_part_of_unknown_system()
+    {
+        var result = Place(Part(2800, 20, system: null), new[] { Segment() });
+
+        Assert.Null(result.seg);
+        Assert.Contains("system", result.why);
+    }
+
+    [Fact]
+    public void StationOffset_is_null_beyond_the_end_even_with_short_inner_legs()
+    {
+        var line = new AlignmentLine { Name = "P", Points = new() { (0, 0, 0), (96, 96, 0), (98, 98, 0), (100, 100, 0) } };
+
+        Assert.Null(line.StationOffset(110, 0));
+        Assert.NotNull(line.StationOffset(100.5, 0));
+    }
 }

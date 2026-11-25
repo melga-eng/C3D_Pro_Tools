@@ -43,6 +43,7 @@ namespace C3DProTools.Features.PropertySets
         public (double station, double offset, double angle)? StationOffset(double x, double y)
         {
             (double d, double st, double side, double ang)? best = null;
+            bool beyond = false;
             for (int i = 0; i < Points.Count - 1; i++)
             {
                 (double s0, double x0, double y0) = Points[i]; (double s1, double x1, double y1) = Points[i + 1];
@@ -50,13 +51,16 @@ namespace C3DProTools.Features.PropertySets
                 if (l2 < 1e-9) continue;
                 double t = ((x - x0) * dx + (y - y0) * dy) / l2;
                 double tc = Math.Max(0, Math.Min(1, t));
-                // Off the start or the end of the whole line: not on it.
-                if ((i == 0 && t < 0 && -t * Math.Sqrt(l2) > 1) || (i == Points.Count - 2 && t > 1 && (t - 1) * Math.Sqrt(l2) > 1)) continue;
                 double px = x0 + tc * dx, py = y0 + tc * dy, d = Math.Sqrt((x - px) * (x - px) + (y - py) * (y - py));
                 double side = dx * (y - y0) - dy * (x - x0) > 0 ? 1 : -1;
-                if (best == null || d < best.Value.d) best = (d, s0 + tc * (s1 - s0), side, Math.Atan2(dy, dx));
+                // Off the start or the end of the whole line by more than 1 m: remembered, decided below.
+                bool off = (i == 0 && t < 0 && -t * Math.Sqrt(l2) > 1) || (i == Points.Count - 2 && t > 1 && (t - 1) * Math.Sqrt(l2) > 1);
+                if (best == null || d < best.Value.d) { best = (d, s0 + tc * (s1 - s0), side, Math.Atan2(dy, dx)); beyond = off; }
             }
-            return best == null ? ((double, double, double)?)null : (best.Value.st, best.Value.side * best.Value.d, best.Value.ang);
+            // The nearest place is past an end of the line: the point is not along it (review finding: an inner leg
+            // clamped at its end must not stand in for it).
+            if (best == null || beyond) return null;
+            return (best.Value.st, best.Value.side * best.Value.d, best.Value.ang);
         }
     }
 
@@ -153,36 +157,47 @@ namespace C3DProTools.Features.PropertySets
         public static (SegmentRef seg, string why) Place(PartSpot part, IList<SegmentRef> segments, IList<TaxiwayKey> keys, IDictionary<string, AlignmentLine> lines,
                                                          double maxOffset, double tie = 10)
         {
+            // A part whose system is not known (no rule, no KSIA layer) is never placed: it could take another system's IDs (review finding).
+            if (part.System == null) return (null, "its system (MV / LV / ICT) is not known: give its type a rule");
             var hits = new List<(SegmentRef seg, double off)>();
             var otherSide = new SortedSet<string>();
+            var maybe = new List<(SegmentRef seg, double off)>();
             foreach (SegmentRef seg in segments)
             {
                 if (!seg.HasRange || seg.Qualifier != null) continue;
                 // Only segments of the part's own system: a utility segment, never the taxiway paving works (test 2026-11-25).
-                if (seg.System == null || (part.System != null && seg.System != part.System)) continue;
+                if (seg.System == null || seg.System != part.System) continue;
                 TaxiwayKey key = keys.FirstOrDefault(k => k.Taxiway == seg.Taxiway);
                 if (key == null || !lines.TryGetValue(key.Alignment, out AlignmentLine line)) continue;
                 var so = line.StationOffset(part.X, part.Y);
                 if (so == null || Math.Abs(so.Value.offset) > maxOffset) continue;
-                double ch = so.Value.station + key.Shift;
-                if (ch < seg.From - 0.5 || ch > seg.To + 0.5) continue;
+                // Every shift the learned parts allow: the part's whole possible chainage must lie in the segment (review
+                // finding: one hand-picked run leaves the shift open; the middle of it is not a fact).
+                double lo = so.Value.station + (key.Confirmed ? key.Shift : key.ShiftMin), hi = so.Value.station + (key.Confirmed ? key.Shift : key.ShiftMax);
+                if (hi < seg.From - 0.5 || lo > seg.To + 0.5) continue;
                 // Airside / Landside: the side learned from your picks.
                 if (seg.Side != null && key.AirsideSign != 0 && Math.Abs(so.Value.offset) > 1)
                 {
                     bool airside = Math.Sign(so.Value.offset) == key.AirsideSign;
                     if ((seg.Side == "Airside") != airside) { otherSide.Add(seg.Side); continue; }
                 }
-                hits.Add((seg, Math.Abs(so.Value.offset)));
+                if (lo < seg.From - 0.5 || hi > seg.To + 0.5) maybe.Add((seg, Math.Abs(so.Value.offset)));
+                else hits.Add((seg, Math.Abs(so.Value.offset)));
             }
-            if (hits.Count == 0 && otherSide.Count > 0)
+            if (hits.Count == 0 && maybe.Count == 0 && otherSide.Count > 0)
                 return (null, $"only {string.Join(" / ", otherSide)} segments at this chainage, the part is on the other side");
-            if (hits.Count == 0) return (null, "no segment of a known taxiway at this place");
+            if (hits.Count == 0 && maybe.Count == 0) return (null, "no segment of a known taxiway at this place");
             // Beside the taxiway: the "Along" segments win; on it: the others.
-            if (hits.Select(h => h.seg.Along).Distinct().Count() > 1)
+            bool beside = hits.Concat(maybe).Min(h => h.off) > AlongBeyond;
+            if (hits.Concat(maybe).Select(h => h.seg.Along).Distinct().Count() > 1)
             {
-                bool beside = hits.Min(h => h.off) > AlongBeyond;
                 hits = hits.Where(h => h.seg.Along == beside).ToList();
+                maybe = maybe.Where(h => h.seg.Along == beside).ToList();
             }
+            // A segment the part may be in (the shift is not narrow enough) makes it a question, even beside a sure one.
+            if (maybe.Count > 0)
+                return (null, "its chainage is not certain near a segment limit: assign another run of this taxiway by hand to narrow the key");
+            if (hits.Count == 0) return (null, "no segment of a known taxiway at this place");
             hits = hits.OrderBy(h => h.off).ToList();
             if (hits.Count > 1 && hits[1].off - hits[0].off < tie && hits[1].seg.Segment != hits[0].seg.Segment)
                 return (null, $"between {Short(hits[0].seg)} and {Short(hits[1].seg)}");
