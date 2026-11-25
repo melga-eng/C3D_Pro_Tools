@@ -829,6 +829,13 @@ namespace C3DProTools.Features.PropertySets
                                  (k.Confirmed ? " (set by you)" : $" (learned; shifts {k.ShiftMin:0} to {k.ShiftMax:0} fit)") +
                                  (k.AirsideSign == 0 ? ", Airside side not known" : $", Airside on the {(k.AirsideSign > 0 ? "left" : "right")} of {k.Alignment}") + "\n"))));
 
+            // Nothing to learn from yet: say what to do first instead of listing every part (your run 2026-11-25).
+            if (s.Keys.Count == 0)
+                return log.ToString() +
+                       $"Nothing can be placed yet: none of the {spots.Count} parts has a Construction ID to learn from.\n" +
+                       "First assign one run of each taxiway by hand (page 3: find its segment, click it, \"Pick parts in drawing & assign\"),\n" +
+                       "then click \"Assign the rest automatically\" again. Nothing was written.\n";
+
             // Place the parts with no Construction ID.
             var plan = new List<(PsetPart part, SegmentRef seg)>();
             var open = new List<(PsetPart part, string why)>();
