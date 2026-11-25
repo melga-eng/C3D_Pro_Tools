@@ -40,7 +40,7 @@ namespace C3DProTools.Features.PropertySets
         private List<(string segment, List<Activity> activities)> _segments = new List<(string, List<Activity>)>();
         private bool _filling;
 
-        private readonly TextBox _template = Path(), _boq = Path(), _programme = Path(), _uniclass = Path(), _boundary = Path(), _delete = new TextBox { Width = 200 };
+        private readonly TextBox _template = Path(), _boq = Path(), _programme = Path(), _uniclass = Path(), _boundary = Path(), _alignments = Path(), _delete = new TextBox { Width = 200 };
         private readonly ComboBox _area = ToolUi.Combo(260);
         private readonly CheckedListBox _networks = new CheckedListBox { Width = 560, Height = 190, CheckOnClick = true, IntegralHeight = false };
         private readonly Label _notes = ToolUi.Note("");
@@ -93,6 +93,7 @@ namespace C3DProTools.Features.PropertySets
             ToolUi.Field(files, "Programme (Excel)", Browse(_programme, "Excel (*.xlsx)|*.xlsx", false));
             ToolUi.Field(files, "Uniclass tables folder", Browse(_uniclass, null, true));
             ToolUi.Field(files, "NCRD plot boundary", Browse(_boundary, "Drawing (*.dwg)|*.dwg", false));
+            ToolUi.Field(files, "Taxiway alignments", Browse(_alignments, "Drawing (*.dwg)|*.dwg", false), _tips, "KSIA-NCR_ALIGNMENTS.dwg: used to place parts on programme segments automatically (page 3).");
             ToolUi.Wide(files, _notes);
             ToolUi.Add(stack, files);
 
@@ -236,9 +237,10 @@ namespace C3DProTools.Features.PropertySets
             var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10, 6, 10, 6), BackColor = StyleUi.Surface };
             page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             page.Controls.Add(StyleUi.Row(new Label { Text = "Find segment", AutoSize = true, Margin = new Padding(0, 8, 3, 3) }, _segFind,
-                StyleUi.Primary("Pick parts in drawing & assign", (s, e) => PickAndWrite()), StyleUi.Secondary("Highlight assigned parts", (s, e) => SelectWithIds())), 0, 0);
+                StyleUi.Primary("Pick parts in drawing & assign", (s, e) => PickAndWrite()), StyleUi.Secondary("Highlight assigned parts", (s, e) => SelectWithIds()),
+                StyleUi.Primary("Assign the rest automatically", (s, e) => AutoAssignRest())), 0, 0);
             page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            page.Controls.Add(ToolUi.Note("Pick the programme segment the parts belong to, check the ticked steps (duct bank steps for pipes, manhole steps for structures), then pick the parts in the drawing. Their Construction Activity ID is replaced."), 0, 1);
+            page.Controls.Add(ToolUi.Note("Assign one run of each taxiway by hand: find its segment, check the ticked steps, pick its parts. Then \"Assign the rest automatically\" learns which alignment and chainage each programme taxiway is, and places every part without an ID; what it cannot place is listed for you."), 0, 1);
             page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             page.Controls.Add(split, 0, 2);
             return page;
@@ -291,6 +293,22 @@ namespace C3DProTools.Features.PropertySets
                 ids = sel.Value.GetObjectIds();
             }
             Run("Construction IDs", () => PropertySetsOp.AssignConstruction(_doc, ids, p => p.Structure ? structures : pipes, _s));
+        }
+
+        private void AutoAssignRest()
+        {
+            if (!Ready()) return;
+            ReadSources();
+            string preview;
+            Cursor = Cursors.WaitCursor;
+            try { preview = PropertySetsOp.AutoConstruction(_doc, _s, _src, apply: false); }
+            catch (Exception ex) { C3DProLogger.Error("Property Sets: automatic preview failed", ex); ShowLog("Assign automatically", "Preview failed: " + ex.Message); return; }
+            finally { Cursor = Cursors.Default; }
+            PropertySetsOp.Save(_doc, _s);   // the learned key is kept even when you stop here
+            ShowLog("Assign automatically: preview", preview);
+            if (!preview.Contains(" placed ") || preview.Contains("placed 0;")) return;
+            if (MessageBox.Show(this, "Write the Construction IDs on the placed parts? Parts you assigned by hand are not changed.", Text, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+            Run("Assign automatically", () => PropertySetsOp.AutoConstruction(_doc, _s, _src, apply: true));
         }
 
         private void SelectWithIds()
@@ -373,7 +391,7 @@ namespace C3DProTools.Features.PropertySets
                 _s = PropertySetsOp.Load(_doc.Database);
                 _filling = true;
                 _template.Text = _s.TemplatePath; _boq.Text = _s.BoqPath; _programme.Text = _s.ProgrammePath;
-                _uniclass.Text = _s.UniclassFolder; _boundary.Text = _s.BoundaryPath; _delete.Text = string.Join(", ", _s.DeleteSets);
+                _uniclass.Text = _s.UniclassFolder; _boundary.Text = _s.BoundaryPath; _alignments.Text = _s.AlignmentsPath; _delete.Text = string.Join(", ", _s.DeleteSets);
                 _filling = false;
                 ReadSources();
                 _networks.Items.Clear();
@@ -423,7 +441,7 @@ namespace C3DProTools.Features.PropertySets
                     return false;
                 }
                 _s.TemplatePath = _template.Text.Trim(); _s.BoqPath = boq; _s.ProgrammePath = _programme.Text.Trim();
-                _s.UniclassFolder = _uniclass.Text.Trim(); _s.BoundaryPath = _boundary.Text.Trim();
+                _s.UniclassFolder = _uniclass.Text.Trim(); _s.BoundaryPath = _boundary.Text.Trim(); _s.AlignmentsPath = _alignments.Text.Trim();
                 _s.EngineeringArea = _area.SelectedItem as string ?? _area.Text.Trim();
                 _s.Networks = _networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name).ToList();
                 _s.DeleteSets = _delete.Text.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();

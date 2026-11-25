@@ -248,6 +248,7 @@ namespace C3DProTools.Features.PropertySets
                         log.AppendLine($"  {name}: now applies to {string.Join(", ", add)} too");
                     }
                     log.Insert(0, DeleteOld(tr, db, s.DeleteSets));
+                    log.Append(MoveOldKsiSets(tr, db));
                     tr.Commit();
                 }
             }
@@ -291,6 +292,74 @@ namespace C3DProTools.Features.PropertySets
                 log.AppendLine($"  {kv.Value}: deleted ({removed[kv.Key]} objects carried it)");
             }
             return log.ToString();
+        }
+
+        /// <summary>
+        /// The 3 June template's four sets (Asset Management, Classification, Cost &amp; Estimating, Planning and Monitoring):
+        /// each value moves to the field of the same name in the 9 Sep sets (attached where needed; a value already there is
+        /// kept), then the old sets come off and their definitions are deleted. A field the new template does not have (T&amp;C
+        /// Activity ID) is reported, not moved.
+        /// </summary>
+        private static string MoveOldKsiSets(Transaction tr, Database db)
+        {
+            Dictionary<string, ObjectId> defs = Definitions(tr, db);
+            var old = Ksi.OldSets.Where(defs.ContainsKey).ToDictionary(n => defs[n], n => n);
+            var neu = Ksi.Sets.Where(defs.ContainsKey).ToDictionary(n => n, n => (PropertySetDefinition)tr.GetObject(defs[n], OpenMode.ForRead));
+            if (old.Count == 0) return "";
+            if (neu.Count == 0) return "  Old KSIADC sets kept: the new sets are not in the drawing.\n";
+            var fieldsOf = neu.ToDictionary(kv => kv.Key, kv => new HashSet<string>(kv.Value.Definitions.Cast<PropertyDefinition>().Select(p => p.Name)));
+            int objects = 0, moved = 0, kept = 0;
+            var dropped = new SortedSet<string>();
+            var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            foreach (ObjectId bid in bt)
+            {
+                var btr = (BlockTableRecord)tr.GetObject(bid, OpenMode.ForRead);
+                if (btr.IsFromExternalReference || btr.IsDependent) continue;
+                foreach (ObjectId id in btr)
+                {
+                    DBObject o = tr.GetObject(id, OpenMode.ForRead);
+                    ObjectIdCollection sets;
+                    try { sets = PropertyDataServices.GetPropertySets(o); } catch { continue; }
+                    if (sets == null || sets.Count == 0) continue;
+                    var values = new List<(string field, string value)>();
+                    var oldDefs = new List<ObjectId>();
+                    foreach (ObjectId sid in sets)
+                    {
+                        var ps = (PropertySet)tr.GetObject(sid, OpenMode.ForRead);
+                        if (!old.ContainsKey(ps.PropertySetDefinition)) continue;
+                        oldDefs.Add(ps.PropertySetDefinition);
+                        var od = (PropertySetDefinition)tr.GetObject(ps.PropertySetDefinition, OpenMode.ForRead);
+                        foreach (PropertyDefinition pd in od.Definitions)
+                        {
+                            string v = Value(ps, pd.Name);
+                            if (!string.IsNullOrWhiteSpace(v)) values.Add((pd.Name, v));
+                        }
+                    }
+                    if (oldDefs.Count == 0) continue;
+                    objects++;
+                    if (!o.IsWriteEnabled) o.UpgradeOpen();
+                    HashSet<string> chain = ClassChain(o);
+                    foreach ((string field, string value) in values)
+                    {
+                        string setName = fieldsOf.Where(kv => kv.Value.Contains(field)).Select(kv => kv.Key).FirstOrDefault();
+                        if (setName == null) { dropped.Add(field); continue; }
+                        PropertySetDefinition nd = neu[setName];
+                        PropertySet ns = SetOf(tr, o, nd.ObjectId, OpenMode.ForWrite);
+                        if (ns == null)
+                        {
+                            if (!AppliesTo(nd, chain)) { dropped.Add(field + " (set does not apply)"); continue; }
+                            PropertyDataServices.AddPropertySet(o, nd.ObjectId);
+                            ns = SetOf(tr, o, nd.ObjectId, OpenMode.ForWrite);
+                        }
+                        if (string.IsNullOrWhiteSpace(Value(ns, field))) { ns.SetAt(ns.PropertyNameToId(field), value); moved++; } else kept++;
+                    }
+                    foreach (ObjectId d in oldDefs.Distinct()) PropertyDataServices.RemovePropertySet(o, d);
+                }
+            }
+            foreach (KeyValuePair<ObjectId, string> kv in old) tr.GetObject(kv.Key, OpenMode.ForWrite).Erase();
+            return $"  3 June sets moved to the 9 Sep sets: {objects} objects, {moved} values moved, {kept} kept (already set)" +
+                   (dropped.Count > 0 ? $"; not in the new template, dropped: {string.Join(", ", dropped)}" : "") +
+                   $"; deleted {string.Join(", ", old.Values)}\n";
         }
 
         private static bool Like(string name, string pattern) =>
@@ -374,7 +443,7 @@ namespace C3DProTools.Features.PropertySets
             Dictionary<string, ObjectId> have = Definitions(tr, db);
             DBObject o = tr.GetObject(id, OpenMode.ForRead);
             var d = new Dictionary<string, string>();
-            foreach (string field in Ksi.Required.Concat(new[] { Ksi.Procurement, Ksi.Tc }))
+            foreach (string field in Ksi.Shown)
             {
                 string set = Ksi.SetOf(field);
                 PropertySet ps = have.TryGetValue(set, out ObjectId defId) ? SetOf(tr, o, defId, OpenMode.ForRead) : null;
@@ -575,7 +644,7 @@ namespace C3DProTools.Features.PropertySets
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
                 Dictionary<string, ObjectId> have = Definitions(tr, db);
-                if (!have.TryGetValue(Ksi.PlanSet, out ObjectId defId)) return "Assign: the drawing has no Planning and Monitoring definition. Run Import first. Nothing was changed.";
+                if (!have.TryGetValue(Ksi.PlanSet, out ObjectId defId)) return $"Assign: the drawing has no {Ksi.PlanSet} definition. Bring in the KSIADC sets first. Nothing was changed.";
                 // The selection may hold parts of networks not chosen for filling; their networks are read too.
                 var nets = new HashSet<string>(s.Networks, StringComparer.OrdinalIgnoreCase);
                 foreach (ObjectId id in want)
@@ -598,6 +667,116 @@ namespace C3DProTools.Features.PropertySets
             }
             return $"Construction IDs: {changed} parts written, {same} already had them" + (noSet > 0 ? $", {noSet} lack Planning and Monitoring (run Attach)" : "") +
                    (skipped > 0 ? $", {skipped} selected objects are not network parts" : "") + ".\n";
+        }
+
+        // =====================================================================================
+        // 5b. Construction IDs automatically: learn the taxiway key from your picks, place the rest
+        // =====================================================================================
+
+        /// <summary>The alignments of a drawing as sampled lines (every 2 m), read from a copy in memory.</summary>
+        public static Dictionary<string, AlignmentLine> ReadAlignments(string path)
+        {
+            var lines = new Dictionary<string, AlignmentLine>(StringComparer.OrdinalIgnoreCase);
+            using (var adb = new Database(false, true))
+            {
+                adb.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, null);
+                adb.CloseInput(true);
+                using (Transaction tr = adb.TransactionManager.StartTransaction())
+                {
+                    var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(adb), OpenMode.ForRead);
+                    foreach (ObjectId id in ms)
+                    {
+                        if (!(tr.GetObject(id, OpenMode.ForRead) is CivilDb.Alignment a)) continue;
+                        var line = new AlignmentLine { Name = a.Name };
+                        for (double st = a.StartingStation; ; st += 2)
+                        {
+                            double s = Math.Min(st, a.EndingStation), x = 0, y = 0;
+                            try { a.PointLocation(s, 0, ref x, ref y); line.Points.Add((s, x, y)); } catch (System.Exception) { }
+                            if (s >= a.EndingStation) break;
+                        }
+                        if (line.Points.Count > 1) lines[a.Name] = line;
+                    }
+                    tr.Commit();
+                }
+            }
+            return lines;
+        }
+
+        private static string SystemOf(string ss) =>
+            string.IsNullOrEmpty(ss) ? null : ss.StartsWith("Ss_70_30_45") ? "LV" : ss.StartsWith("Ss_70") ? "MV" : ss.StartsWith("Ss_75") ? "ICT" : null;
+
+        /// <summary>
+        /// Construction IDs without picking: the taxiway key is learned from the parts that already carry one segment's IDs
+        /// (you assigned them by hand); every part of the filled networks with no Construction ID yet is placed on the segment
+        /// of its system whose taxiway alignment is nearest and whose chainage holds it. Parts it cannot place are listed, never
+        /// guessed. With <paramref name="apply"/> false nothing is written (the preview).
+        /// </summary>
+        public static string AutoConstruction(Document doc, PsetSettings s, Sources src, bool apply)
+        {
+            var log = new StringBuilder();
+            if (src.Programme.Count == 0) return "Automatic: no programme read. Nothing was changed.\n";
+            if (!File.Exists(s.AlignmentsPath)) return $"Automatic: the alignments drawing is not set or not found ({s.AlignmentsPath}). Nothing was changed.\n";
+            Dictionary<string, AlignmentLine> lines = ReadAlignments(s.AlignmentsPath);
+            var byId = src.Programme.ToDictionary(a => a.Id, a => a, StringComparer.OrdinalIgnoreCase);
+            List<SegmentRef> segments = PsetLogic.Segments(src.Programme).Select(x => AutoAssign.Parse(x.segment)).ToList();
+            var segmentActs = PsetLogic.Segments(src.Programme).ToDictionary(x => x.segment.StartsWith("Construction > ") ? x.segment.Substring(15) : x.segment, x => x.activities);
+
+            // The parts and what they carry now.
+            var spots = new List<(PsetPart part, PartSpot spot, List<string> ids)>();
+            using (Transaction tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
+            {
+                foreach (PsetPart p in ReadParts(tr, doc.Database, s.Networks))
+                {
+                    PsetRule r = s.RuleFor(p.Key);
+                    string system = SystemOf(r?.Ss) ?? SystemOf(PsetLogic.SsFromLayer(p.Layer));
+                    var ids = PsetLogic.SplitIds(Values(tr, doc.Database, p.Id)[Ksi.Construction]);
+                    spots.Add((p, new PartSpot { Handle = p.Handle, Structure = p.Structure, System = system, X = p.X, Y = p.Y }, ids));
+                }
+                tr.Commit();
+            }
+
+            // Learn: parts whose IDs all belong to one segment.
+            var assigned = new List<(SegmentRef seg, PartSpot part)>();
+            foreach (var x in spots.Where(x => x.ids.Count > 0))
+            {
+                List<string> segs = x.ids.Where(byId.ContainsKey).Select(i => byId[i].Segment).Distinct().ToList();
+                if (segs.Count != 1) continue;
+                SegmentRef seg = segments.FirstOrDefault(g => "Construction > " + g.Segment == segs[0] || g.Segment == segs[0]);
+                if (seg != null) assigned.Add((seg, x.spot));
+            }
+            var lineList = lines.Values.ToList();
+            foreach (string tw in assigned.Where(a => a.seg.HasRange).Select(a => a.seg.Taxiway).Distinct())
+            {
+                TaxiwayKey have = s.Keys.FirstOrDefault(k => k.Taxiway == tw);
+                if (have != null && have.Confirmed) continue;
+                TaxiwayKey learned = AutoAssign.Learn(tw, assigned, lineList, s.MaxOffset, out string why);
+                if (learned == null) { log.AppendLine($"  Txwy. {tw}: not learned ({why})"); continue; }
+                if (have != null) s.Keys.Remove(have);
+                s.Keys.Add(learned);
+            }
+            log.Insert(0, "Taxiway key (programme name = alignment, chainage = station + shift):\n" +
+                          (s.Keys.Count == 0 ? "  none yet: assign one run of each taxiway by hand first\n"
+                           : string.Concat(s.Keys.OrderBy(k => k.Taxiway).Select(k => $"  Txwy. {k.Taxiway} = {k.Alignment}, shift {k.Shift:0}" +
+                                 (k.Confirmed ? " (set by you)" : $" (learned; shifts {k.ShiftMin:0} to {k.ShiftMax:0} fit)") +
+                                 (k.AirsideSign == 0 ? ", Airside side not known" : $", Airside on the {(k.AirsideSign > 0 ? "left" : "right")} of {k.Alignment}") + "\n"))));
+
+            // Place the parts with no Construction ID.
+            var plan = new List<(PsetPart part, SegmentRef seg)>();
+            var open = new List<(PsetPart part, string why)>();
+            foreach (var x in spots.Where(x => x.ids.Count == 0))
+            {
+                (SegmentRef seg, string why) = AutoAssign.Place(x.spot, segments, s.Keys, lines, s.MaxOffset);
+                if (seg == null) open.Add((x.part, why)); else plan.Add((x.part, seg));
+            }
+            log.AppendLine($"Parts: {spots.Count}; already assigned {spots.Count(x => x.ids.Count > 0)}; placed {plan.Count}; for you {open.Count}.");
+            foreach (var g in plan.GroupBy(p => p.seg.Segment).OrderBy(g => g.Key)) log.AppendLine($"  {g.Count()} parts -> {g.Key}");
+            foreach (var g in open.GroupBy(o => o.why).OrderByDescending(g => g.Count()))
+                log.AppendLine($"  for you: {g.Count()} parts, {g.Key}: {string.Join(", ", g.Take(8).Select(o => o.part.Name))}{(g.Count() > 8 ? " ..." : "")}");
+            if (!apply || plan.Count == 0) return log.ToString() + (apply ? "" : "Preview only: nothing was written.\n");
+
+            var want = plan.ToDictionary(p => p.part.Id, p => segmentActs.TryGetValue(p.seg.Segment, out List<Activity> acts) ? acts : new List<Activity>());
+            log.Append(AssignConstruction(doc, want.Keys.ToList(), p => want[p.Id].Where(a => PsetLogic.TakesByDefault(a, p.Structure)).Select(a => a.Id), s));
+            return log.ToString();
         }
 
         // =====================================================================================
