@@ -75,7 +75,8 @@ namespace C3DProTools.Features.PropertySets
             Controls.Add(tabs);
             Controls.Add(footer);
             Controls.Add(ToolUi.Header("Property Sets", "KSIADC property sets: classification, BOQ, NRM and activity IDs on the network parts. One UNDO per change.",
-                StyleUi.HeaderButton("Read again", (s, e) => Read())));
+                StyleUi.HeaderButton("Last log", (s, e) => ShowLog(_lastWhat, _lastLog)),
+                StyleUi.HeaderButton("Read again", (s, e) => { _doc = AcCoreApp.DocumentManager.MdiActiveDocument ?? _doc; Read(); })));
             FormClosed += (s, e) => _instance = null;
         }
 
@@ -102,7 +103,7 @@ namespace C3DProTools.Features.PropertySets
             ToolUi.Add(stack, scope);
 
             ToolUi.Add(stack, StyleUi.Row(StyleUi.Secondary("Save", (s, e) => SaveSettings(true)),
-                StyleUi.Primary("Bring in definitions and attach", (s, e) => ImportAndAttach()),
+                StyleUi.Primary("Attach KSIADC sets to drawing", (s, e) => ImportAndAttach()),
                 ToolUi.Note("Brings the 4 KSIADC definitions from the template (C&E and P&M on pipes too), deletes the old ones, attaches the sets by \"applies to\".")));
             return host;
         }
@@ -150,8 +151,8 @@ namespace C3DProTools.Features.PropertySets
                 else if (col == "eng") e.ToolTipText = _src.Programme.FirstOrDefault(a => a.Id == r.Engineering)?.Name ?? "";
             };
             return Page(_rules,
-                StyleUi.Row(StyleUi.Primary("Fill the drawing", (s, e) => Fill()), StyleUi.Secondary("Suggest rules for new types", (s, e) => Suggest()),
-                    StyleUi.Secondary("New BOQ…", (s, e) => NewBoq()), StyleUi.DangerButton("Remove rule", (s, e) => RemoveRule())),
+                StyleUi.Row(StyleUi.Primary("Write rules to parts", (s, e) => Fill()), StyleUi.Secondary("Suggest rules for new types", (s, e) => Suggest()),
+                    StyleUi.Secondary("Update BOQ…", (s, e) => NewBoq()), StyleUi.DangerButton("Remove rule", (s, e) => RemoveRule())),
                 ToolUi.Note("One row per part type of the filled networks. Edit a cell to change the rule; BOQ items as item numbers (6.1.01; 6.2.01). Hover a code to see its title."));
         }
 
@@ -175,6 +176,8 @@ namespace C3DProTools.Features.PropertySets
         private void TakeRuleCell(int row, int column)
         {
             if (!(_rules.Rows[row].Tag is PsetRule r)) return;
+            // Another drawing active: the edit belonged to the other drawing's rules; nothing is saved (review finding).
+            if (!Ready()) return;
             string v = (_rules.Rows[row].Cells[column].Value as string ?? "").Trim();
             List<BoqItem> Items() => PsetLogic.SplitIds(v).Select(i => _src.Boq.FirstOrDefault(b => b.Item == i) ?? new BoqItem { Item = i, Description = "", Cesmm = "" }).ToList();
             switch (_rules.Columns[column].Name)
@@ -188,7 +191,7 @@ namespace C3DProTools.Features.PropertySets
                 case "eng": r.Engineering = v; break;
             }
             SaveSettings(false);
-            _status.Text = $"Rule saved: {r.Key}. \"Fill the drawing\" writes it on the parts.";
+            _status.Text = $"Rule saved: {r.Key}. \"Write rules to parts\" puts it on the parts.";
         }
 
         private void FillRules()
@@ -233,7 +236,7 @@ namespace C3DProTools.Features.PropertySets
             var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10, 6, 10, 6), BackColor = StyleUi.Surface };
             page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             page.Controls.Add(StyleUi.Row(new Label { Text = "Find segment", AutoSize = true, Margin = new Padding(0, 8, 3, 3) }, _segFind,
-                StyleUi.Primary("Pick parts and write", (s, e) => PickAndWrite()), StyleUi.Secondary("Select parts with these IDs", (s, e) => SelectWithIds())), 0, 0);
+                StyleUi.Primary("Pick parts in drawing & assign", (s, e) => PickAndWrite()), StyleUi.Secondary("Highlight assigned parts", (s, e) => SelectWithIds())), 0, 0);
             page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             page.Controls.Add(ToolUi.Note("Pick the programme segment the parts belong to, check the ticked steps (duct bank steps for pipes, manhole steps for structures), then pick the parts in the drawing. Their Construction Activity ID is replaced."), 0, 1);
             page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -314,7 +317,7 @@ namespace C3DProTools.Features.PropertySets
         {
             _check.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             _check.MultiSelect = true;
-            foreach ((string n, string h, int w) in new[] { ("type", "Part type", 30), ("part", "Part", 14), ("network", "Network", 20), ("problem", "Problem", 46) })
+            foreach ((string n, string h, int w) in new[] { ("type", "Part type", 30), ("part", "Part", 14), ("network", "Network", 20), ("problem", "What to fix", 46) })
                 _check.Columns.Add(new DataGridViewTextBoxColumn { Name = n, HeaderText = h, FillWeight = w });
             return Page(_check, StyleUi.Row(StyleUi.Secondary("Check again", (s, e) => RunCheck()), StyleUi.Secondary("Select in drawing", (s, e) =>
             {
@@ -325,7 +328,7 @@ namespace C3DProTools.Features.PropertySets
 
         private void RunCheck()
         {
-            if (_doc == null) return;
+            if (_doc == null || !Ready()) return;   // never the previous drawing's result (review finding)
             Cursor = Cursors.WaitCursor;
             try
             {
@@ -406,13 +409,20 @@ namespace C3DProTools.Features.PropertySets
             _status.Text = $"{_parts.Count} parts in {_s.Networks.Count} networks, {_s.Rules.Count} rules." + (_s.Networks.Count == 0 ? " Tick the networks this drawing fills on page 1." : "");
         }
 
-        /// <summary>Takes the page 1 fields into the settings and saves them in the drawing (one UNDO).</summary>
-        private void SaveSettings(bool fromPage1)
+        /// <summary>Takes the page 1 fields into the settings and saves them in the drawing (one UNDO); false when nothing was saved.</summary>
+        private bool SaveSettings(bool fromPage1)
         {
             if (fromPage1)
             {
-                if (!Ready()) return;
-                _s.TemplatePath = _template.Text.Trim(); _s.BoqPath = _boq.Text.Trim(); _s.ProgrammePath = _programme.Text.Trim();
+                if (!Ready()) return false;
+                string boq = _boq.Text.Trim();
+                // A different BOQ goes through the same follow as "Update BOQ": never taken under old item numbers (review finding).
+                if (!string.Equals(boq, _s.BoqPath, StringComparison.OrdinalIgnoreCase) && boq.Length > 0 && _s.Rules.Count > 0 && !TakeBoq(boq, refill: false))
+                {
+                    _boq.Text = _s.BoqPath;
+                    return false;
+                }
+                _s.TemplatePath = _template.Text.Trim(); _s.BoqPath = boq; _s.ProgrammePath = _programme.Text.Trim();
                 _s.UniclassFolder = _uniclass.Text.Trim(); _s.BoundaryPath = _boundary.Text.Trim();
                 _s.EngineeringArea = _area.SelectedItem as string ?? _area.Text.Trim();
                 _s.Networks = _networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name).ToList();
@@ -420,12 +430,13 @@ namespace C3DProTools.Features.PropertySets
             }
             PropertySetsOp.Save(_doc, _s);
             if (fromPage1) { ReadSources(); ReadParts(); _status.Text = "Saved in the drawing. " + _status.Text; }
+            return true;
         }
 
         private void ImportAndAttach()
         {
-            SaveSettings(true);
-            Run("Bring in", () => PropertySetsOp.ImportDefinitions(_doc, _s) + PropertySetsOp.Attach(_doc));
+            if (!SaveSettings(true)) return;   // drawing switched or BOQ refused: nothing runs (review finding)
+            Run("Attach KSIADC sets", () => PropertySetsOp.ImportDefinitions(_doc, _s) + PropertySetsOp.Attach(_doc));
         }
 
         private void Suggest()
@@ -434,14 +445,15 @@ namespace C3DProTools.Features.PropertySets
             string log = PropertySetsOp.SuggestRules(_doc.Database, _s, _src);
             SaveSettings(false);
             ReadParts();
-            Report("Rules", log);
+            _lastLog = log; _lastWhat = "Rules";
+            ShowLog("Rules suggested: check them before writing", log);
         }
 
         private void Fill()
         {
             if (!Ready()) return;
             ReadSources();
-            Run("Fill", () => PropertySetsOp.Fill(_doc, _s, _src));
+            Run("Write rules to parts", () => PropertySetsOp.Fill(_doc, _s, _src));
         }
 
         private void RemoveRule()
@@ -458,25 +470,31 @@ namespace C3DProTools.Features.PropertySets
         private void NewBoq()
         {
             if (!Ready()) return;
-            using (var d = new OpenFileDialog { Filter = "Excel (*.xlsx)|*.xlsx", Title = "New BOQ" })
-            {
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                List<BoqItem> boq;
-                try { boq = PsetLogic.ParseBoq(XlsxReader.Read(d.FileName).SelectMany(x => x.rows)); }
-                catch (Exception ex) { MessageBox.Show(this, "The BOQ could not be read: " + ex.Message, Text); return; }
-                if (boq.Count == 0) { MessageBox.Show(this, "No pay items were found in that workbook.", Text); return; }
-                // First a dry run: what would change.
-                string preview = PropertySetsOp.FollowBoq(_s, boq, apply: false, out int unresolved);
-                if (unresolved > 0) { Report("New BOQ", preview); return; }
-                if (MessageBox.Show(this, preview + "\nTake the new BOQ and fill the drawing again?", Text, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-                PropertySetsOp.FollowBoq(_s, boq, apply: true, out _);
-                _s.BoqPath = d.FileName;
-                _boq.Text = d.FileName;
-                SaveSettings(false);
-                ReadSources();
-                FillRules();
-                Run("Fill", () => PropertySetsOp.Fill(_doc, _s, _src));
-            }
+            using (var d = new OpenFileDialog { Filter = "Excel (*.xlsx)|*.xlsx", Title = "Update BOQ" })
+                if (d.ShowDialog(this) == DialogResult.OK) TakeBoq(d.FileName, refill: true);
+        }
+
+        /// <summary>
+        /// A new BOQ: the rules' items followed into it (dry run first); taken only when every item is found and you agree.
+        /// True when the rules now use it.
+        /// </summary>
+        private bool TakeBoq(string path, bool refill)
+        {
+            List<BoqItem> boq;
+            try { boq = PsetLogic.ParseBoq(XlsxReader.Read(path).SelectMany(x => x.rows)); }
+            catch (Exception ex) { MessageBox.Show(this, "The BOQ could not be read: " + ex.Message, Text); return false; }
+            if (boq.Count == 0) { MessageBox.Show(this, "No pay items were found in that workbook.", Text); return false; }
+            string preview = PropertySetsOp.FollowBoq(_s, boq, apply: false, out int unresolved);
+            if (unresolved > 0) { ShowLog("Update BOQ", preview); return false; }
+            if (MessageBox.Show(this, preview + "\nTake this BOQ" + (refill ? " and write the rules to the parts again?" : "?"), Text, MessageBoxButtons.OKCancel) != DialogResult.OK) return false;
+            PropertySetsOp.FollowBoq(_s, boq, apply: true, out _);
+            _s.BoqPath = path;
+            _boq.Text = path;
+            PropertySetsOp.Save(_doc, _s);
+            ReadSources();
+            FillRules();
+            if (refill) Run("Write rules to parts", () => PropertySetsOp.Fill(_doc, _s, _src));
+            return true;
         }
 
         private void Run(string what, Func<string> step)
@@ -490,10 +508,20 @@ namespace C3DProTools.Features.PropertySets
             Report(what, log);
         }
 
+        private string _lastLog = "", _lastWhat = "";
+
+        /// <summary>The result in the status line; the full log opens by itself only when something failed or was refused (Antigravity's proposal).</summary>
         private void Report(string what, string log)
         {
-            string first = (log ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.EndsWith(":")) ?? what + " done.";
-            _status.Text = first;
+            _lastLog = log ?? ""; _lastWhat = what;
+            string first = _lastLog.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.EndsWith(":")) ?? what + " done.";
+            _status.Text = $"{what}: {first}  (Last log shows all)";
+            if (new[] { "failed", "could not", "Nothing was changed", "not found", "no rule", "lack" }.Any(w => _lastLog.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0))
+                ShowLog(what, _lastLog);
+        }
+
+        private void ShowLog(string what, string log)
+        {
             using (var f = new Form { Text = "Property Sets - " + what, ClientSize = new Size(900, 480), StartPosition = FormStartPosition.CenterParent, Font = StyleUi.Base, ShowInTaskbar = false })
             {
                 f.Controls.Add(new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, Text = (log ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n"), Font = new System.Drawing.Font("Consolas", 9f) });
