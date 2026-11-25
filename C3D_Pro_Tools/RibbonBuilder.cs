@@ -112,6 +112,7 @@ namespace C3DProTools
             standards.Items.Add(Large("Network\nLayers", "NetworkLayers ", "Pipes and structures on the layer of their type (from their description: what Navisworks shows), labels on their labelling layer; tile label layers left alone. Check, untick, Fix: one UNDO."));
             standards.Items.Add(Large("Layer\nManager", "LayerManager ", "Every layer: objects in model, on sheets and inside blocks, used or unused, state and properties, KSIA name and issues. Delete unused, merge, rename, set colour / linetype / line weight / state on many at once, select the objects."));
             standards.Items.Add(Large("Drawing\nStandards", "DrawingStandards ", "The drawing checked against the KSIA CAD standard: units, coordinate system, objects on 0, layer names and line weights, fonts, dimensions, viewport scales, xref paths, sheets, unused items. Fixes units and xref paths."));
+            standards.Items.Add(Large("Property\nSets", "PropertySets ", "KSIADC property sets on the network parts: Uniclass codes, BOQ items (inside / outside the NCRD plot), NRM, engineering and construction activity IDs, from the BOQ, programme and Uniclass files. Check what is missing."));
             standards.Items.Add(Large("Drawing\nCleaner", "C3DDrawingCleaner ", "Save a cleaned copy of the drawing for submittal."));
 
             RibbonPanelSource runs = new RibbonPanelSource { Title = "Command Runs" };

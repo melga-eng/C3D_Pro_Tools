@@ -25,6 +25,9 @@ namespace C3DProTools.Features.PropertySets
     /// </summary>
     public sealed class PropertySetsCommand
     {
+        [CommandMethod("C3DPRO", "PropertySets", CommandFlags.Modal)]
+        public void Window() => FormPropertySets.ShowTool();
+
         [CommandMethod("C3DPRO", "C3DPROPSET", CommandFlags.Modal | CommandFlags.UsePickSet)]
         public void Run()
         {
