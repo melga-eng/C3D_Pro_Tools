@@ -1,0 +1,13 @@
+(foreach p (quote (("LM-ONE" 25 T) ("LM_one" 30 T) ("LM-UNUSED" 25 nil))) (entmake (list (cons 0 "LAYER") (cons 100 "AcDbSymbolTableRecord") (cons 100 "AcDbLayerTableRecord") (cons 2 (car p)) (cons 70 0) (cons 62 3) (cons 6 "Continuous") (cons 370 (cadr p)))) (if (caddr p) (entmake (list (cons 0 "LINE") (cons 8 (car p)) (cons 10 (list 0 0 0)) (cons 11 (list 5 5 0))))))
+C3DPROLAYERMGR
+Report
+C3DPROLAYERMGR
+Merge
+LM-ONE,LM_one=>LM-MERGED
+(defun lw (n / r) (if (setq r (tblsearch "LAYER" n)) (itoa (cdr (assoc 370 (entget (tblobjname "LAYER" n))))) "gone")) (princ (strcat "\nLM one " (lw "LM-ONE") " _one " (lw "LM_one") " merged " (lw "LM-MERGED") " unused " (lw "LM-UNUSED") " on-merged " (itoa (if (setq s (ssget "X" (quote ((8 . "LM-MERGED"))))) (sslength s) 0))))
+C3DPROLAYERMGR
+Purge
+(defun lw (n / r) (if (setq r (tblsearch "LAYER" n)) (itoa (cdr (assoc 370 (entget (tblobjname "LAYER" n))))) "gone")) (princ (strcat "\nLM one " (lw "LM-ONE") " _one " (lw "LM_one") " merged " (lw "LM-MERGED") " unused " (lw "LM-UNUSED") " on-merged " (itoa (if (setq s (ssget "X" (quote ((8 . "LM-MERGED"))))) (sslength s) 0))))
+C3DPROLAYERMGR
+Weights
+(defun lw (n / r) (if (setq r (tblsearch "LAYER" n)) (itoa (cdr (assoc 370 (entget (tblobjname "LAYER" n))))) "gone")) (princ (strcat "\nLM one " (lw "LM-ONE") " _one " (lw "LM_one") " merged " (lw "LM-MERGED") " unused " (lw "LM-UNUSED") " on-merged " (itoa (if (setq s (ssget "X" (quote ((8 . "LM-MERGED"))))) (sslength s) 0))))

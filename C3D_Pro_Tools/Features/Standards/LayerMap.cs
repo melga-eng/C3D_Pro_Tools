@@ -61,7 +61,7 @@ namespace C3DProTools.Features.Standards
         /// blocks (*U); never model or sheets, xrefs and their blocks, or the anonymous blocks AutoCAD makes for dimensions, tables
         /// and hatches (rebuilt from their own object).
         /// </summary>
-        private static bool IsOwnBlock(BlockTableRecord b) =>
+        internal static bool IsOwnBlock(BlockTableRecord b) =>
             !b.IsLayout && !b.IsFromExternalReference && !b.IsDependent &&
             (!b.IsAnonymous || b.Name.StartsWith("*U", StringComparison.OrdinalIgnoreCase));
 
@@ -171,7 +171,7 @@ namespace C3DProTools.Features.Standards
         /// The entities of a block (model, a sheet or a block definition) and the attributes of the inserts in it: an attribute
         /// belongs to its insert, not to the block's list, and left behind it would keep an old layer alive (review finding).
         /// </summary>
-        private static IEnumerable<(ObjectId id, Entity e)> WithAttributes(Transaction tr, BlockTableRecord btr)
+        internal static IEnumerable<(ObjectId id, Entity e)> WithAttributes(Transaction tr, BlockTableRecord btr)
         {
             foreach (ObjectId id in btr)
             {
@@ -190,7 +190,7 @@ namespace C3DProTools.Features.Standards
         /// ("drawing$0$layer"): several xrefs often bring the same layer, all going to one XREF_ layer, and their objects sit
         /// inside the bound blocks, so leaving them would keep the old layers as duplicates (your report, 2026-11-25).
         /// </summary>
-        private static bool WholeLayerTakesBlocks(string layer, bool inBlocks) => inBlocks || NamePrefix.XrefLayerName(layer) != null;
+        private static bool WholeLayerTakesBlocks(string layer, bool inBlocks) => inBlocks || NamePrefix.XrefTarget(layer) != null;
 
         /// <summary>
         /// Moves the objects of each ticked row (model and sheets only) to its target, one transaction (one UNDO). The target comes
@@ -223,7 +223,8 @@ namespace C3DProTools.Features.Standards
                         if (e is Viewport vp && btr.IsLayout)
                         {
                             try { foreach (ObjectId f in vp.GetFrozenLayers()) frozen.Add(f); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
-                            continue;
+                            // A sheet's own viewports go with their layer too (review finding); AutoCAD's sheet viewport never moves.
+                            if (SheetManager.IsPaperViewport(vp) || e.Layer == null) continue;
                         }
                         Dictionary<string, List<(ObjectId, string)>> into = btr.IsLayout ? byLayer : inBlockByLayer;
                         if (!into.TryGetValue(e.Layer, out List<(ObjectId, string)> list)) into[e.Layer] = list = new List<(ObjectId, string)>();
@@ -242,6 +243,14 @@ namespace C3DProTools.Features.Standards
                     {
                         failed++;
                         log.AppendLine($"  {r.What}: not changed ({(sources.Contains(target) ? target + " is itself moved in this run" : r.Layer + " is also a target in this run")}; apply it on its own)");
+                        continue;
+                    }
+                    // The source checked again here, as the drawing is now: a layer frozen in a viewport since the list was read
+                    // would show its objects on that sheet once merged (review finding).
+                    if (lt.Has(r.Layer) && frozen.Contains(lt[r.Layer]))
+                    {
+                        failed++;
+                        log.AppendLine($"  {r.What}: not changed ({r.Layer} is frozen in a viewport: its objects would show there)");
                         continue;
                     }
                     if (lt.Has(target) && frozen.Contains(lt[target]))

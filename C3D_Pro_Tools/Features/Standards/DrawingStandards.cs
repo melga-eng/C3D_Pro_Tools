@@ -242,15 +242,29 @@ namespace C3DProTools.Features.Standards
             var template = new HashSet<string>(LayerAudit.TemplateLayers(LayerAudit.TemplatePath()), StringComparer.OrdinalIgnoreCase);
             List<string> badNames = own.Where(l => !LayerSuggest.IsStandard(l.Name, template)).Select(l => l.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
             if (badNames.Count > 0)
-                found.Add(new StandardFinding { Area = "Layers", Rule = "STD 5.6", Text = $"{badNames.Count} of {own.Count} layers are not named Role-Uniclass code-Presentation-Description (Layer names window: pick a KSIA layer for each).", Items = badNames });
+                found.Add(new StandardFinding { Area = "Layers", Rule = "STD 5.6", Text = $"{badNames.Count} of {own.Count} layers are not named Role-Uniclass code-Presentation-Description (Layer Manager: pick a KSIA layer for each).", Items = badNames });
             var weights = own.Where(l => !StandardRules.LineWeightAllowed((int)l.LineWeight)).GroupBy(l => (int)l.LineWeight).OrderBy(g => g.Key).ToList();
             if (weights.Count > 0)
+            {
+                var ids = weights.SelectMany(g => g).Select(l => l.ObjectId).ToList();
                 found.Add(new StandardFinding
                 {
-                    Area = "Layers", Rule = "STD 8", IsNote = true,
-                    Text = $"{weights.Sum(g => g.Count())} layers have a line weight that is not an allowed plotted width (0.05, 0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0 mm). The KSIA template has the same; reported only.",
-                    Items = weights.Select(g => $"{g.Key / 100.0:0.00} mm: {g.Count()} layers, e.g. {string.Join(", ", g.Take(3).Select(l => l.Name))}").ToList()
+                    Area = "Layers", Rule = "STD 8",
+                    Text = $"{ids.Count} layers have a line weight that is not an allowed plotted width (0.05, 0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0 mm).",
+                    Items = weights.Select(g => $"{g.Key / 100.0:0.00} -> {StandardRules.NearestLineWeight(g.Key) / 100.0:0.00} mm: {g.Count()} layers, e.g. {string.Join(", ", g.Take(3).Select(l => l.Name))}").ToList(),
+                    // Nearest allowed width, a tie to the thinner (your rule, 2026-11-25).
+                    FixText = "set each to the nearest allowed width (a tie goes thinner)",
+                    Fix = (t, d, log) =>
+                    {
+                        foreach (ObjectId id in ids)
+                        {
+                            var l = (LayerTableRecord)t.GetObject(id, OpenMode.ForWrite);
+                            l.LineWeight = (LineWeight)StandardRules.NearestLineWeight((int)l.LineWeight);
+                        }
+                        log.AppendLine($"  {ids.Count} layer line weights set to the nearest allowed width");
+                    }
                 });
+            }
         }
 
         /// <summary>

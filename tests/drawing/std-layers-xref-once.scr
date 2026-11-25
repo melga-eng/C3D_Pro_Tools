@@ -1,0 +1,4 @@
+(foreach n (quote ("XREF_XREF_TEST-A" "XREF_TEST-A" "D$0$XREF_TEST-B")) (entmake (list (cons 0 "LAYER") (cons 100 "AcDbSymbolTableRecord") (cons 100 "AcDbLayerTableRecord") (cons 2 n) (cons 70 0) (cons 62 7) (cons 6 "Continuous"))) (entmake (list (cons 0 "LINE") (cons 8 n) (cons 10 (list 0 0 0)) (cons 11 (list 10 0 0)))))
+C3DPROSTANDARDS
+Layers
+(princ (strcat "\nXX " (if (tblsearch "LAYER" "XREF_XREF_TEST-A") "still" "gone") " XA " (if (tblsearch "LAYER" "XREF_TEST-A") "yes" "no") " XB " (if (tblsearch "LAYER" "XREF_TEST-B") "yes" "no") " XXB " (if (tblsearch "LAYER" "XREF_XREF_TEST-B") "BAD" "none") " ON-XA " (itoa (if (setq s (ssget "X" (quote ((8 . "XREF_TEST-A"))))) (sslength s) 0))))

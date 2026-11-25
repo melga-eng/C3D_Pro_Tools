@@ -66,7 +66,7 @@ namespace C3DProTools.Features.Standards
             var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8, 4, 8, 8), BackColor = StyleUi.Surface };
             footer.Controls.Add(close);
             footer.Controls.Add(fix);
-            footer.Controls.Add(StyleUi.Secondary("Layer names…", (s, e) => { using (var f = new FormLayerMap(_doc)) f.ShowDialog(this); Read(); }));
+            footer.Controls.Add(StyleUi.Secondary("Layer Manager…", (s, e) => { FormLayerManager.ShowTool(); Close(); }));
             footer.Controls.Add(ToolUi.Note("Layer names: each layer and the objects on layer 0 to a KSIA layer. Layers of network parts: Network Layers. Sheets: Sheet Manager. Purge: Drawing Cleaner."));
 
             Controls.Add(body);
