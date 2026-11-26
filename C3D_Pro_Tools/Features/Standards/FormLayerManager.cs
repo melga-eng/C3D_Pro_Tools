@@ -422,7 +422,13 @@ namespace C3DProTools.Features.Standards
             _gridNames.Columns.Add(new DataGridViewTextBoxColumn { Name = "to", HeaderText = "New name / kept one", FillWeight = 22 });
             _gridNames.Columns.Add(new DataGridViewTextBoxColumn { Name = "note", HeaderText = "Compared with the kept one", ReadOnly = true, FillWeight = 24 });
             _gridNames.CurrentCellDirtyStateChanged += (s, e) => { if (_gridNames.IsCurrentCellDirty && !(_gridNames.CurrentCell is DataGridViewTextBoxCell)) _gridNames.CommitEdit(DataGridViewDataErrorContexts.Commit); };
-            _gridNames.CellValueChanged += (s, e) => { if (!_filling && e.RowIndex >= 0) TakeNameCell(e.RowIndex, _gridNames.Columns[e.ColumnIndex].Name); };
+            // After the grid has finished the edit: an Action change rebuilds the list (Sheet Manager crash, 2026-11-26).
+            _gridNames.CellValueChanged += (s, e) =>
+            {
+                if (_filling || e.RowIndex < 0) return;
+                int r = e.RowIndex; string col = _gridNames.Columns[e.ColumnIndex].Name;
+                BeginInvoke((Action)(() => { if (r < _gridNames.Rows.Count) TakeNameCell(r, col); }));
+            };
             _gridNames.DataError += (s, e) => e.ThrowException = false;
 
             Control find = StyleUi.Row(new Label { Text = "Show", AutoSize = true, Margin = new Padding(0, 8, 3, 3) }, _nameKind, _onlyCopies,
