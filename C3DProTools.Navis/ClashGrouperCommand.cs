@@ -97,7 +97,7 @@ namespace C3DProTools.Navis
         private readonly CheckBox _onlyClashes = new CheckBox { Text = "Only tests with clashes", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 0, 6) };
         private readonly Label _testsCount = new Label { AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139), Margin = new Padding(0, 4, 0, 0) };
         private readonly List<TestItem> _all = new List<TestItem>();
-        private readonly HashSet<string> _ticked = new HashSet<string>();
+        private readonly HashSet<Guid> _ticked = new HashSet<Guid>();   // by test id: two tests may share a name (review finding)
         private bool _showing;
         private readonly List<CheckBox> _statuses = new List<CheckBox>();
         private readonly RadioButton _item1 = new RadioButton { Text = "Item 1", AutoSize = true, Checked = true }, _item2 = new RadioButton { Text = "Item 2", AutoSize = true };
@@ -242,8 +242,8 @@ namespace C3DProTools.Navis
             _tests.ItemCheck += (s, e) =>
             {
                 if (_showing) return;
-                string name = ((TestItem)_tests.Items[e.Index]).Name;
-                if (e.NewValue == CheckState.Checked) _ticked.Add(name); else _ticked.Remove(name);
+                Guid id = ((TestItem)_tests.Items[e.Index]).Id;
+                if (e.NewValue == CheckState.Checked) _ticked.Add(id); else _ticked.Remove(id);
                 BeginInvoke((Action)ShowCount);
             };
             t.Controls.Add(_tests);
@@ -326,7 +326,7 @@ namespace C3DProTools.Navis
 
         public void Fill()
         {
-            string current = (_groupTest.SelectedItem as TestItem)?.Name;
+            Guid? current = (_groupTest.SelectedItem as TestItem)?.Id;
             _all.Clear();
             _groupTest.Items.Clear();
             foreach (ClashTest t in ClashGrouperEngine.Tests(Doc))
@@ -335,23 +335,23 @@ namespace C3DProTools.Navis
                 _all.Add(new TestItem(t, n));
                 _groupTest.Items.Add(new TestItem(t, n));
             }
-            _ticked.IntersectWith(_all.Select(x => x.Name));   // a test deleted in Navisworks is no longer ticked
+            _ticked.IntersectWith(_all.Select(x => x.Id));   // a test deleted in Navisworks is no longer ticked
             ShowTests();
-            int at = _groupTest.Items.Cast<TestItem>().ToList().FindIndex(x => x.Name == current);
+            int at = _groupTest.Items.Cast<TestItem>().ToList().FindIndex(x => x.Id == current);
             if (_groupTest.Items.Count > 0) _groupTest.SelectedIndex = at >= 0 ? at : 0;
             else FillGroups();
         }
 
         private sealed class TestItem
         {
-            public readonly string Name; public readonly int Count;
-            public TestItem(ClashTest t, int n) { Name = t.DisplayName; Count = n; }
+            public readonly string Name; public readonly int Count; public readonly Guid Id;
+            public TestItem(ClashTest t, int n) { Name = t.DisplayName; Count = n; Id = t.Guid; }
             public override string ToString() => $"{Name}   ({Count} clashes)";
         }
 
         private sealed class RowTag { public string Name; public bool Group; }
 
-        private ClashTest Find(string name) => ClashGrouperEngine.Tests(Doc).FirstOrDefault(t => t.DisplayName == name);
+        private ClashTest Find(TestItem ti) => ClashGrouperEngine.Tests(Doc).FirstOrDefault(t => t.Guid == ti.Id);
 
         /// <summary>Lists the tests the search and the clash filter let through; ticks are kept for hidden tests too.</summary>
         private void ShowTests()
@@ -361,7 +361,7 @@ namespace C3DProTools.Navis
             _tests.Items.Clear();
             foreach (TestItem ti in _all)
                 if ((!_onlyClashes.Checked || ti.Count > 0) && ClashGrouping.TestMatches(ti.Name, _search.Text))
-                    _tests.Items.Add(ti, _ticked.Contains(ti.Name));
+                    _tests.Items.Add(ti, _ticked.Contains(ti.Id));
             _tests.EndUpdate();
             _showing = false;
             ShowCount();
@@ -369,7 +369,7 @@ namespace C3DProTools.Navis
 
         private void ShowCount()
         {
-            int hidden = _ticked.Count(n => !_tests.Items.Cast<TestItem>().Any(x => x.Name == n));
+            int hidden = _ticked.Count(n => !_tests.Items.Cast<TestItem>().Any(x => x.Id == n));
             _testsCount.Text = $"{_tests.Items.Count} of {_all.Count} tests shown, {_ticked.Count} ticked" + (hidden > 0 ? $" ({hidden} hidden by the search: they are grouped too)" : "");
         }
 
@@ -379,8 +379,8 @@ namespace C3DProTools.Navis
             for (int i = 0; i < _tests.Items.Count; i++)
             {
                 _tests.SetItemChecked(i, on);
-                string name = ((TestItem)_tests.Items[i]).Name;
-                if (on) _ticked.Add(name); else _ticked.Remove(name);
+                Guid id = ((TestItem)_tests.Items[i]).Id;
+                if (on) _ticked.Add(id); else _ticked.Remove(id);
             }
             _showing = false;
             ShowCount();
@@ -389,7 +389,7 @@ namespace C3DProTools.Navis
         private void ClearTicks() { _ticked.Clear(); ShowTests(); }
 
         /// <summary>The ticked tests, shown or hidden by the search, in the model's order.</summary>
-        private List<TestItem> Ticked() => _all.Where(x => _ticked.Contains(x.Name)).ToList();
+        private List<TestItem> Ticked() => _all.Where(x => _ticked.Contains(x.Id)).ToList();
 
         private void TickRows(Func<RowTag, bool> on) { foreach (ListViewItem i in _groups.Items) i.Checked = on((RowTag)i.Tag); }
 
@@ -419,7 +419,7 @@ namespace C3DProTools.Navis
             {
                 foreach (TestItem ti in chosen)
                 {
-                    ClashTest t = Find(ti.Name);
+                    ClashTest t = Find(ti);
                     if (t == null) continue;
                     try { runs.Add(ClashGrouperEngine.Group(Doc, t, _item1.Checked, o)); }
                     catch (Exception ex) { C3DProLogger.Error("Clash Grouper failed on " + ti.Name, ex); runs.Add(new TestGrouping { Test = ti.Name, Error = ex.Message }); }
@@ -438,7 +438,7 @@ namespace C3DProTools.Navis
             int n = 0;
             foreach (TestItem ti in Ticked())
             {
-                ClashTest t = Find(ti.Name);
+                ClashTest t = Find(ti);
                 if (t != null && ClashGrouperEngine.Undo(Doc, t)) n++;
             }
             Fill();
@@ -449,7 +449,7 @@ namespace C3DProTools.Navis
         {
             _groups.BeginUpdate();
             _groups.Items.Clear();
-            if (_groupTest.SelectedItem is TestItem ti && Find(ti.Name) is ClashTest t)
+            if (_groupTest.SelectedItem is TestItem ti && Find(ti) is ClashTest t)
             {
                 var bold = new Font(_groups.Font, FontStyle.Bold);
                 foreach (SavedItem s in t.Children)
@@ -472,7 +472,7 @@ namespace C3DProTools.Navis
         /// <summary>The ticked groups and clashes sent as the clash package: Navisworks Import's "Import clashes" brings them in.</summary>
         private void SendToCivil()
         {
-            if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti.Name) is not ClashTest t) return;
+            if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
             List<string> names = TickedNames();
             if (names.Count == 0) { Say("Tick the groups or clashes to send (right, step 2).", true); return; }
             Cursor = Cursors.WaitCursor;
@@ -494,7 +494,7 @@ namespace C3DProTools.Navis
 
         private void SelectItems(bool item1, bool item2)
         {
-            if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti.Name) is not ClashTest t) return;
+            if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
             var names = TickedNames();
             if (names.Count == 0) { Say("Tick the groups or clashes whose items to select.", true); return; }
             ModelItemCollection items = ClashGrouperEngine.Items(t, names, item1, item2);
