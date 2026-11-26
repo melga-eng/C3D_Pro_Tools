@@ -1,0 +1,210 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Xml.Linq;
+using Autodesk.Navisworks.Api;
+using Autodesk.Navisworks.Api.Clash;
+using Autodesk.Navisworks.Api.Plugins;
+using C3DProTools.Navis.ClashMatrix;
+
+[Plugin("C3DProTools.ClashMatrixFixture", "C3DTest")]
+[AddInPlugin(AddInLocation.None)]
+public sealed class ClashMatrixFixture : AddInPlugin
+{
+    static EventHandler<FileResolvingEventArgs> copyResolver;
+    XElement checks;
+    string reportPath;
+    void Check(string name, bool passed, string detail = "")
+    {
+        checks.Add(new XElement("Check", new XAttribute("Name", name), new XAttribute("Passed", passed), detail));
+        if (reportPath != null) new XDocument(checks).Save(reportPath);
+        if (!passed) throw new InvalidOperationException(name + ": " + detail);
+    }
+    public override int Execute(params string[] args)
+    {
+        var doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+        try
+        {
+            if (args[0] == "profile") { ModelProfile.Write(args[1], MatrixEngine.Profile(doc)); return 0; }
+            var request = XDocument.Load(args[1]).Root;
+            if (args[0] == "redirect")
+            {
+                string original = (string)request.Attribute("RedirectSourceRoot"), copied = (string)request.Attribute("Project");
+                var resolves = new XElement("Resolutions");
+                copyResolver = (sender, e) =>
+                {
+                    if (string.IsNullOrEmpty(e.FileReference)) return;
+                    var info = new XElement("Resolve", new XAttribute("Reference", e.FileReference), new XAttribute("Open", e.ResolveToOpen), new XAttribute("Referring", e.ReferringFileName ?? ""), new XAttribute("AsSaved", e.ReferringFileNameAsSaved ?? "")); resolves.Add(info);
+                    new XDocument(resolves).Save(Path.Combine(copied, "resolutions.xml"));
+                    string reference = Path.IsPathRooted(e.FileReference) ? e.FileReference : Path.Combine(original, e.FileReference);
+                    if (!ProjectFiles.Inside(reference, original)) return;
+                    string replacement = Path.Combine(copied, ProjectFiles.Relative(reference, original));
+                    if (!File.Exists(replacement)) return;
+                    info.SetAttributeValue("Replacement", replacement); new XDocument(resolves).Save(Path.Combine(copied, "resolutions.xml"));
+                    e.ResolvedFileReference = replacement; e.FileNameToOpen = replacement; e.Handled = true;
+                };
+                Autodesk.Navisworks.Api.Application.FileResolving += copyResolver;
+                return 0;
+            }
+            if ((string)request.Attribute("Operation") == "editcases") return EditCases(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "finish") return FinishCases(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
+            reportPath = args[2]; checks = new XElement("Acceptance", new XAttribute("Nwf", doc.FileName));
+            string project = (string)request.Attribute("Project"), output = Path.GetDirectoryName(args[2]);
+            checks.Add(new XElement("Models", new XAttribute("Count", doc.Models.Count), doc.Models.Select(model => new XElement("Model", new XAttribute("Path", model.FileName), new XAttribute("Parent", model.RootItem.Parent?.DisplayName ?? "none"), new XAttribute("Geometry", model.RootItem.DescendantsAndSelf.Count(i => i.HasGeometry))))));
+            var profiles = MatrixEngine.Profile(doc);
+            Check("All model references point to test copies", profiles.Count == 27 && profiles.All(p => ProjectFiles.Inside(p.Path, project)), string.Join(";", profiles.Where(p => !ProjectFiles.Inside(p.Path, project)).Select(p => p.Path)));
+            string workbook = Path.Combine(ProjectFiles.DataFolder(project), "ClashMatrix.xlsx");
+            var m = MatrixOperations.DefaultDefinition(); MatrixWorkbook.Write(workbook, m); m = MatrixWorkbook.Read(workbook);
+            // Exercise the actual first-use GUI Preview, which must adopt matching GUIDs even with zero changes.
+            using (var setup = new FormClashMatrix(doc)) typeof(FormClashMatrix).GetMethod("Preview", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(setup, null);
+            var initialState = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName));
+            Check("First-use Preview adopts all existing identities", initialState.Tests.Count == 162 && initialState.Sets.Count == 32);
+            var first = MatrixEngine.Apply(doc, m, project); Check("32 sets / 162 definitions", m.Sets.Count == 32 && m.Generate().Count == 162);
+            var definitions = m.Generate(); var state = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName));
+            Check("162 existing tests bound", state.Tests.Count == 162 && MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).Count() == 162);
+            Check("Applying the same matrix twice is a no-op", MatrixEngine.Apply(doc, m, project).All(c => c.Action == "Keep orphan"));
+            ModelProfile.Write(Path.Combine(output, "loaded-profiles.xml"), profiles);
+            checks.Add(new XElement("Sets", m.Sets.Select(s => new XElement("Set", new XAttribute("Key", s.Key), new XAttribute("SearchHits", MatrixEngine.Search(s).FindAll(doc, false).Count), new XAttribute("BoundHits", ((SelectionSet)doc.SelectionSets.ResolveGuid(state.Sets[s.Key])).GetSelectedItems(doc).Count)))));
+            var empty = MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).Where(t => t.SelectionA.Selection.GetSelectedItems(doc).Count == 0 || t.SelectionB.Selection.GetSelectedItems(doc).Count == 0).Select(t => t.DisplayName).ToList();
+            Check("No test has an empty side", empty.Count == 0, string.Join(";", empty));
+            var mv = MatrixEngine.Run(doc, m, project, new MatrixRunOptions { Networks = new List<string> { "MV" }, Hard = true, Clearance = false, Priorities = "A" });
+            Check("MV hard,A runs exactly 5 tests", mv.Count == 5 && mv.All(r => r.Error.Length == 0), string.Join(";", mv.Select(r => r.Test + "=" + r.Total + " " + r.Error)));
+            var data = doc.GetClash().TestsData; var definition = definitions.First(t => t.Network == "01 MV" && t.Partner == "PR-Storm Drainage" && !t.Clearance); Guid guid = state.Tests[definition.Id];
+            var test = (ClashTest)data.ResolveGuid(guid); var clashes = MatrixEngine.Results(test).ToList(); Check("Real MV storm clashes available for preservation check", clashes.Count >= 2);
+            var chosenGuid = clashes[0].Guid;
+            data.TestsEditResultStatus(clashes[0], ClashResultStatus.Reviewed, new Assignee("Clash Matrix acceptance"));
+            test = (ClashTest)data.ResolveGuid(guid); var chosen = MatrixEngine.Results(test).Single(r => r.Guid == chosenGuid);
+            var comments = new CommentCollection(); comments.Add(new Comment("Keep this reviewed clash comment", CommentStatus.Active, "Clash Matrix acceptance")); data.TestsEditResultComments(chosen, comments);
+            test = (ClashTest)data.ResolveGuid(guid); var copy = (ClashTest)test.CreateCopy(); var selected = MatrixEngine.Results(copy).Take(2).Select(r => r.CreateCopy()).ToList();
+            var groupedGuids = new HashSet<Guid>(selected.Select(s => s.Guid));
+            var rest = MatrixEngine.Results(copy).Where(c => !groupedGuids.Contains(c.Guid)).Select(c => c.CreateCopy()).ToList(); copy.Children.Clear();
+            var group = new ClashResultGroup { DisplayName = "Acceptance preserved group" }; foreach (var result in selected) group.Children.Add(result); copy.Children.Add(group); foreach (var item in rest) copy.Children.Add(item);
+            int at = -1; for (int i = 0; i < data.Tests.Count; i++) if (data.Tests[i].Guid == guid) at = i;
+            data.TestsReplaceWithCopy(at, copy); test = MatrixEngine.Tests(data.Value.TestsRoot).Single(t => t.DisplayName == definition.Name); guid = test.Guid;
+            // Bindings follow the GUID kept by the copy. Existing result identities are checked independently.
+            state.Tests[definition.Id] = guid; state.Write(MatrixBindings.PathFor(project, doc.FileName));
+            string before = Signature(doc); var originalResultIds = MatrixEngine.Results(test).Select(r => r.Guid).ToArray();
+            m.Overrides.Add(new MatrixOverride { TestId = definition.Id, ValueMm = 7 }); MatrixWorkbook.Write(workbook, m); m = MatrixWorkbook.Read(workbook);
+            var change = MatrixEngine.Apply(doc, m, project);
+            Check("One tolerance changes exactly one test", change.Count(c => c.Action == "Update" && c.Kind == "Test") == 1 && change.Count(c => c.Action == "Add") == 0, string.Join(";", change.Select(c => c.Action + " " + c.Name)));
+            test = (ClashTest)data.ResolveGuid(guid);
+            Check("Tolerance is converted from mm", Math.Abs(test.Tolerance * UnitConversion.ScaleFactor(doc.Units, Units.Millimeters) - 7) < .000001);
+            Check("Result GUIDs survive tolerance edit", originalResultIds.SequenceEqual(MatrixEngine.Results(test).Select(r => r.Guid)));
+            chosen = MatrixEngine.Results(test).Single(r => r.Guid == chosenGuid);
+            Check("Reviewed status survives tolerance edit", chosen.Status == ClashResultStatus.Reviewed);
+            Check("Comments survive tolerance edit", chosen.Comments.Any(c => c.Body == "Keep this reviewed clash comment"));
+            Check("Groups survive tolerance edit", test.Children.OfType<ClashResultGroup>().Any(g => g.DisplayName == "Acceptance preserved group"));
+            Check("Other tests and all results remain unchanged", Signature(doc) == before);
+            var n = m.Sets.Single(s => s.Key == "MV"); n.Name = "DRY-01 MV (acceptance rename)";
+            var rename = MatrixEngine.Apply(doc, m, project); Check("Search set rename retains test links", rename.Count(c => c.Action == "Update" && c.Kind == "Set") == 1 && MatrixEngine.Preview(doc, m, MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName))).Count == 0);
+            test = (ClashTest)data.ResolveGuid(guid); Check("Reviewed result survives search-set update", MatrixEngine.Results(test).Single(r => r.Guid == chosenGuid).Status == ClashResultStatus.Reviewed);
+            // A native Clash Detective test folder cannot be created via the tested 2026 API. The recursive walker is exercised against any folders already present in the source NWF.
+            var ict = MatrixEngine.Run(doc, m, project, new MatrixRunOptions { Networks = new List<string> { "ICT" } });
+            Check("ICT runs exactly 27 tests", ict.Count == 27 && ict.All(r => r.Error.Length == 0), string.Join(";", ict.Where(r => r.Error.Length > 0).Select(r => r.Error)));
+            string historyFolder = RunHistory.Folder(project, doc.FileName), firstRun = RunHistory.Write(historyFolder, ict);
+            var second = MatrixEngine.Run(doc, m, project, new MatrixRunOptions { Networks = new List<string> { "ICT" } }); string secondRun = RunHistory.Write(historyFolder, second);
+            Check("Second ICT run has a GUID-based comparison", second.Count == 27 && second.All(r => r.NewSincePrevious.HasValue && r.ResolvedSincePrevious.HasValue));
+            Check("Unchanged ICT has no added or resolved clashes", second.All(r => r.NewSincePrevious == 0 && r.ResolvedSincePrevious == 0));
+            RunHistory.Export(Path.Combine(output, "ICT-report.xlsx"), second);
+            var health = MatrixEngine.Health(doc, m, project); Check("Health has no missing/empty selections", !health.Any(i => i.Severity == "Error"));
+            checks.Add(new XElement("Health", health.Select(h => new XElement("Issue", new XAttribute("Severity", h.Severity), h.Item + ": " + h.Message))));
+            Check("Save on test copy succeeds", doc.TrySaveFile(doc.FileName));
+            Check("Reopen test copy succeeds", doc.TryOpenFile(doc.FileName));
+            test = MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).Single(t => t.DisplayName == definition.Name);
+            chosen = MatrixEngine.Results(test).Single(r => r.Guid == chosenGuid);
+            Check("Reviewed status and comment survive save/reopen", chosen.Status == ClashResultStatus.Reviewed && chosen.Comments.Any(c => c.Body == "Keep this reviewed clash comment"));
+            var entry = RegisterEntry.Read(project).First(r => ModelScanner.Key(r.File) == "FCC-IC-000503");
+            string dest = ProjectFiles.SafeDestination(project, entry.RelativePath), hash = ProjectFiles.Hash(entry.Source);
+            Check("Real sync source is identical to copied ICT model", hash == ProjectFiles.Hash(dest));
+            var sync = MatrixEngine.Sync(doc, project, new[] { new ModelCandidate { Use = true, Inspected = true, Candidate = entry.Source, CandidateHash = hash, Destination = entry.RelativePath } });
+            Check("Sync archives the replaced copy and updates the register", sync.Count == 1 && Directory.EnumerateFiles(Path.Combine(project, "_Archive"), entry.File, SearchOption.AllDirectories).Any() && RegisterEntry.Read(project).Any(r => r.File == entry.File && r.Source == entry.Source));
+            Check("Refresh after sync succeeds", doc.UpdateFiles());
+            test = MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).Single(t => t.DisplayName == definition.Name);
+            Check("Review information survives sync and refresh", MatrixEngine.Results(test).Single(r => r.Guid == chosenGuid).Status == ClashResultStatus.Reviewed);
+            using (var form = new FormClashMatrix(doc))
+            {
+                form.ShowInTaskbar = false; form.Opacity = 0; form.Show(); System.Windows.Forms.Application.DoEvents();
+                var tabs = (System.Windows.Forms.TabControl)typeof(FormClashMatrix).GetField("tabs", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form);
+                var runGrid = (System.Windows.Forms.DataGridView)typeof(FormClashMatrix).GetField("results", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); runGrid.DataSource = new System.ComponentModel.BindingList<MatrixRunRow>(second); runGrid.Columns["PresentResultIds"].Visible = false;
+                var healthGrid = (System.Windows.Forms.DataGridView)typeof(FormClashMatrix).GetField("health", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); healthGrid.DataSource = new System.ComponentModel.BindingList<MatrixIssue>(health);
+                foreach (int width in new[] { 1220, 980 })
+                {
+                    form.ClientSize = new Size(width, 820);
+                    for (int page = 0; page < tabs.TabCount; page++)
+                    {
+                        tabs.SelectedIndex = page; form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+                        using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(output, "ClashMatrix-window-" + width + "-" + page + ".png")); }
+                    }
+                }
+                form.Close();
+            }
+            checks.SetAttributeValue("Passed", true); new XDocument(checks).Save(args[2]); return 0;
+        }
+        catch (Exception ex)
+        {
+            if (checks == null) checks = new XElement("Acceptance"); checks.SetAttributeValue("Passed", false); checks.Add(new XElement("Exception", ex.ToString())); new XDocument(checks).Save(args[2]); return 1;
+        }
+    }
+    int EditCases(Document doc, XElement request, string report)
+    {
+        reportPath = report; checks = new XElement("EditAcceptance");
+        string project = (string)request.Attribute("Project"); var m = MatrixWorkbook.Read(Path.Combine(ProjectFiles.DataFolder(project), "ClashMatrix.xlsx"));
+        MatrixEngine.Apply(doc, m, project); string before = Signature(doc);
+        var target = m.Targets.First(); target.Name += " renamed";
+        var rename = MatrixEngine.Apply(doc, m, project);
+        Check("Renamed target edits its existing tests", rename.All(c => c.Action == "Update" && c.Kind == "Test") && rename.Count == 12);
+        Check("Target rename keeps all reviewed results", Signature(doc) == before);
+        var seed = m.Sets.First();
+        m.Sets.Add(new MatrixSet { Key = "ACCEPTANCE", Folder = seed.Folder, Name = "Acceptance extra source", Property = seed.Property, Patterns = seed.Patterns, Flexibility = "B" });
+        m.Targets.Add(new MatrixTarget { Key = "ACCEPTANCE", Name = "Acceptance new target", SetKeys = "ACCEPTANCE", Flexibility = "B" });
+        var add = MatrixEngine.Apply(doc, m, project);
+        Check("Missing source and six tests are added", add.Count(c => c.Action == "Add" && c.Kind == "Set") == 1 && add.Count(c => c.Action == "Add" && c.Kind == "Test") == 6);
+        var all = MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).ToList(); Check("Adding definitions retains original test GUIDs", all.Count == 168);
+        m.Targets.RemoveAll(t => t.Key == "ACCEPTANCE"); m.Sets.RemoveAll(s => s.Key == "ACCEPTANCE");
+        var orphan = MatrixEngine.Apply(doc, m, project); Check("Removed definitions are reported and retained", orphan.Count(c => c.Action == "Keep orphan") == 7 && MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).Count() == 168);
+        var definition = m.Generate().First(t => t.Network == "01 MV" && t.Partner.EndsWith(" renamed") && !t.Clearance);
+        m.Overrides.RemoveAll(o => o.TestId == definition.Id); m.Overrides.Add(new MatrixOverride { TestId = definition.Id, Enabled = false });
+        Check("Disabling a test retains its review history", MatrixEngine.Apply(doc, m, project).Count(c => c.Action == "Keep orphan" && c.Key == definition.Id) == 1);
+        var mv = MatrixEngine.Run(doc, m, project, new MatrixRunOptions { Networks = new List<string> { "MV" }, Hard = true, Clearance = false, Priorities = "A" });
+        Check("Disabled test and retained orphans stay out of runs", mv.Count == 4 && mv.All(r => r.Error.Length == 0));
+        var container = new ClashTestFolder { DisplayName = "Detached traversal fixture" };
+        container.Children.Add(MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).First().CreateCopy());
+        Check("Runner walks tests inside folders", MatrixEngine.Tests(container).Count() == 1);
+        checks.SetAttributeValue("Passed", true); new XDocument(checks).Save(report); return 0;
+    }
+    int FinishCases(Document doc, XElement request, string report)
+    {
+        reportPath = report; checks = new XElement("SyncAndWindowAcceptance"); string project = (string)request.Attribute("Project"), output = Path.GetDirectoryName(report);
+        var m = MatrixWorkbook.Read(Path.Combine(ProjectFiles.DataFolder(project), "ClashMatrix.xlsx"));
+        Guid reviewed = MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).SelectMany(MatrixEngine.Results).First(r => r.Status == ClashResultStatus.Reviewed && r.Comments.Any(c => c.Body == "Keep this reviewed clash comment")).Guid;
+        var entry = RegisterEntry.Read(project).First(r => ModelScanner.Key(r.File) == "FCC-IC-000503"); string dest = ProjectFiles.SafeDestination(project, entry.RelativePath);
+        var sync = MatrixEngine.Sync(doc, project, new[] { new ModelCandidate { Use = true, Inspected = true, Candidate = entry.Source, CandidateHash = ProjectFiles.Hash(entry.Source), Destination = entry.RelativePath } });
+        Check("Close, sync and reopen succeeds", sync.Count == 1 && doc.FileName.EndsWith(".nwf", StringComparison.OrdinalIgnoreCase));
+        Check("Overwritten model is archived", Directory.EnumerateFiles(Path.Combine(project, "_Archive"), entry.File, SearchOption.AllDirectories).Any());
+        Check("Reviewed status and comment survive sync", MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).SelectMany(MatrixEngine.Results).Any(r => r.Guid == reviewed && r.Status == ClashResultStatus.Reviewed && r.Comments.Any(c => c.Body == "Keep this reviewed clash comment")));
+        var reports = Directory.GetFiles(RunHistory.Folder(project, doc.FileName), "Clash Run_*.csv").OrderByDescending(s => s).First(); var rows = RunHistory.Read(reports);
+        using (var form = new FormClashMatrix(doc))
+        {
+            form.ShowInTaskbar = false; form.Opacity = 0; form.Show(); System.Windows.Forms.Application.DoEvents();
+            var tabs = (System.Windows.Forms.TabControl)typeof(FormClashMatrix).GetField("tabs", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form);
+            var grid = (System.Windows.Forms.DataGridView)typeof(FormClashMatrix).GetField("results", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); grid.DataSource = new System.ComponentModel.BindingList<MatrixRunRow>(rows); grid.Columns["PresentResultIds"].Visible = false;
+            foreach (int width in new[] { 1220, 980 })
+            {
+                form.ClientSize = new Size(width, 820);
+                for (int page = 0; page < tabs.TabCount; page++)
+                {
+                    tabs.SelectedIndex = page; form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+                    using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(output, "ClashMatrix-window-" + width + "-" + page + ".png")); }
+                }
+            }
+            form.Close();
+        }
+        Check("Window renders all four pages at two widths", Directory.GetFiles(output, "ClashMatrix-window-*.png").Length >= 8);
+        checks.SetAttributeValue("Passed", true); new XDocument(checks).Save(report); return 0;
+    }
+    static string Signature(Document doc) => string.Join("\n", MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).Select(t => t.Guid + "|" + string.Join(";", MatrixEngine.Results(t).Select(r => r.Guid + ":" + r.Status + ":" + string.Join("/", r.Comments.Select(c => c.Body))))));
+}

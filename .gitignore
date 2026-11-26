@@ -5,6 +5,8 @@ obj/
 *.wixpdb
 *.wixobj
 TestResults/
+tests/.runs/
+.worktrees/
 
 # IDE
 .vs/
