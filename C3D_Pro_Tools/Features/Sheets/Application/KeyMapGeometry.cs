@@ -11,6 +11,7 @@ namespace C3DProTools.Features.Sheets.Application
         public double Scale, Angle;
         public bool Equals(HatchLook o) => o != null && string.Equals(Pattern, o.Pattern, StringComparison.OrdinalIgnoreCase) && Color == o.Color &&
                                            string.Equals(Layer, o.Layer, StringComparison.OrdinalIgnoreCase) && Math.Abs(Scale - o.Scale) < 1e-6 && Math.Abs(Angle - o.Angle) < 1e-6;
+        // Equal looks may hash apart at the tolerance edge: Standard groups with Equals, never by this hash alone.
         public override bool Equals(object obj) => Equals(obj as HatchLook);
         public override int GetHashCode() => (Pattern.ToUpperInvariant(), Color, Layer.ToUpperInvariant(), Math.Round(Scale, 6), Math.Round(Angle, 6)).GetHashCode();
         public override string ToString() => $"{Pattern} scale {Scale:0.###}, angle {Angle * 180 / Math.PI:0.#}°, colour {Color}, layer {Layer}";
@@ -65,7 +66,16 @@ namespace C3DProTools.Features.Sheets.Application
         }
 
         /// <summary>The look most sheets' hatches already have (ties: the first seen): the standard the others are set to.</summary>
-        public static HatchLook Standard(IEnumerable<HatchLook> looks) =>
-            looks.Where(l => l != null).GroupBy(l => l).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+        public static HatchLook Standard(IEnumerable<HatchLook> looks)
+        {
+            // Grouped with Equals (a tolerance), not by hash: scales a millionth apart are one look (review finding).
+            var groups = new List<(HatchLook look, int count)>();
+            foreach (HatchLook l in looks.Where(x => x != null))
+            {
+                int i = groups.FindIndex(g => g.look.Equals(l));
+                if (i < 0) groups.Add((l, 1)); else groups[i] = (groups[i].look, groups[i].count + 1);
+            }
+            return groups.OrderByDescending(g => g.count).Select(g => g.look).FirstOrDefault();
+        }
     }
 }

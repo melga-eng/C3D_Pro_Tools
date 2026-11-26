@@ -93,6 +93,9 @@ Tasks 2 to 6 come after the 1.0 release, as 1.1.
 
 ## Later (not before release 4)
 
+- NEXT after the Layer Manager / names work (your priority 2026-11-26): batch runs across drawings: Style Manager first, then Clean Up and Drawing Standards.
+- Drawing doctor (2026-11-26): what makes a drawing slow to open or work in, dead objects inside it, what causes problems; deeper than PURGE / AUDIT.
+
 - Annotation layers by kind (2026-11-25, when it shows up in use): revision clouds to Z-Zz_10_70_20-A-CloudsAndNotationsN2, MText to Z-Zz_20_10_90-T-GenText, notes to Z-Zz_20_10_55-T-GenNote (dimensions already checked); leaders / MLeaders: text layer or the utility's annotation layer, to decide. Plain AutoCAD geometry rule left as is (Layer Manager suggestions).
 
 - C3D object naming check (client guideline draft §3, EIR §9.6, e.g. INF-ALI-PRO-...): from the Infrastructure Modelling Construction Guideline draft, 2026-11-25.
