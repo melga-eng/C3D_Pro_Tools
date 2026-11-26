@@ -48,6 +48,7 @@ namespace C3DProTools.Features.Standards
         private List<LayerFilter> _filters = new List<LayerFilter>();
         /// <summary>Uniclass code -> title (from the Uniclass tables set for Property Sets, when there are any).</summary>
         private static Dictionary<string, string> _uniclass;
+        private static string _uniclassFolder;
         private readonly CheckBox _inBlocks = ToolUi.Check("Include objects inside blocks");
         private readonly Label _status = new Label { AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 8, 3, 3) };
         private readonly ToolTip _tips = new ToolTip { AutoPopDelay = 20000 };
@@ -205,11 +206,14 @@ namespace C3DProTools.Features.Standards
 
         private void LoadUniclass()
         {
-            if (_uniclass != null || _doc == null) return;
+            if (_doc == null) return;
             try
             {
+                // Kept per folder: another drawing, or a changed folder, reads its own tables (review finding).
                 string folder = PropertySets.PropertySetsOp.Load(_doc.Database).UniclassFolder;
-                if (string.IsNullOrEmpty(folder) || !System.IO.Directory.Exists(folder)) return;
+                if (string.IsNullOrEmpty(folder) || !System.IO.Directory.Exists(folder)) { _uniclass = null; _uniclassFolder = null; return; }
+                if (_uniclass != null && string.Equals(folder, _uniclassFolder, StringComparison.OrdinalIgnoreCase)) return;
+                _uniclassFolder = folder;
                 var d = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (string f in System.IO.Directory.GetFiles(folder, "Uniclass2015_*.xlsx"))
                     foreach (var kv in PropertySets.PsetLogic.ParseUniclass(PropertySets.XlsxReader.Read(f).First().rows)) d[kv.Key] = kv.Value;
