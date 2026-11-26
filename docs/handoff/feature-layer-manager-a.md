@@ -1,0 +1,4 @@
+Branches feature/name-merge + feature/layer-manager-a + fix/key-map-hatch + fix/key-map-review, merged 2026-11-26.
+Changed: names fixed with no hand work (blocks, text styles, linetypes, dimension styles: KSIA_, identical copies merged, different numbered, drawing-named blocks KSIA_XREF_<no>); Layer Manager release A (filters, saved filters, selection, rename parts, Blocks and styles page); Sheet Manager key map hatch (whole tile, one look on every sheet, C3DPROSHEETS Fix).
+Checked: name-merge.scr on IFC 462124 copy (349 renamed, 5 merged, AUDIT 0 errors); 460203 AUDIT before/after identical (pre-existing eNullObjectId on profile-view pipes); layer-parts.scr on 460203 copy; sheets-keymap.scr on 460204 copy (13 fixed). 1299 unit tests. Codex end reviews: all findings fixed.
+Not done: windows not drawing-tested; user has not tried them; key-plan hatch layer is a pavement layer (waiting for the user's choice); profile sheet key plan texts are reported, not rewritten.
