@@ -61,6 +61,7 @@ namespace C3DProTools.Features.Standards
             var tabs = new TabControl { Dock = DockStyle.Fill };
             tabs.TabPages.Add(new TabPage("Layers") { Controls = { BuildLayersPage() }, BackColor = StyleUi.Surface });
             tabs.TabPages.Add(new TabPage("Objects on 0 / Defpoints") { Controls = { BuildZeroPage() }, BackColor = StyleUi.Surface });
+            tabs.TabPages.Add(new TabPage("Blocks and styles") { Controls = { BuildNamesPage() }, BackColor = StyleUi.Surface });
 
             var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(10, 2, 10, 6), BackColor = StyleUi.Panel };
             footer.Controls.Add(_status);
@@ -160,6 +161,194 @@ namespace C3DProTools.Features.Standards
                 ToolUi.Note("Layer 0 inside blocks takes the layer of each insert: often on purpose. Shown when \"Include objects inside blocks\" is ticked.")));
         }
 
+        // =====================================================================================
+        // Blocks and styles: KSIA_ names, copies merged or numbered (2026-11-26, your request: show the copies, where they are
+        // used, compare them, decide each one, with as little hand work as possible: every row comes with a decision)
+        // =====================================================================================
+
+        private List<NameDecision> _plan = new List<NameDecision>();
+        private readonly HashSet<NameDecision> _nameTicks = new HashSet<NameDecision>();
+        private readonly DataGridView _gridNames = ToolUi.Grid();
+        private readonly ComboBox _nameKind = ToolUi.Combo(170);
+        private readonly CheckBox _onlyCopies = ToolUi.Check("Only names with copies");
+        private readonly TextBox _nameFind = new TextBox { Width = 200 };
+        private const string ActRename = "Rename", ActMerge = "Merge into the kept one", ActKeep = "Keep as it is";
+
+        private Control BuildNamesPage()
+        {
+            _nameKind.Items.Add("All kinds");
+            foreach (string k in NameMerge.Kinds) _nameKind.Items.Add(k);
+            _nameKind.SelectedIndex = 0;
+            _nameKind.SelectedIndexChanged += (s, e) => FillNames();
+            _onlyCopies.CheckedChanged += (s, e) => FillNames();
+            _nameFind.TextChanged += (s, e) => FillNames();
+
+            _gridNames.ReadOnly = false;
+            _gridNames.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            _gridNames.MultiSelect = true;
+            _gridNames.Columns.Add(new DataGridViewCheckBoxColumn { Name = "tick", HeaderText = "Apply", FillWeight = 5 });
+            _gridNames.Columns.Add(new DataGridViewTextBoxColumn { Name = "kind", HeaderText = "Kind", ReadOnly = true, FillWeight = 9 });
+            _gridNames.Columns.Add(new DataGridViewTextBoxColumn { Name = "name", HeaderText = "Name now", ReadOnly = true, FillWeight = 34 });
+            _gridNames.Columns.Add(new DataGridViewTextBoxColumn { Name = "where", HeaderText = "Used", ReadOnly = true, FillWeight = 16 });
+            var act = new DataGridViewComboBoxColumn { Name = "action", HeaderText = "Action", FillWeight = 15, FlatStyle = FlatStyle.Flat };
+            act.Items.AddRange(ActRename, ActMerge, ActKeep);
+            _gridNames.Columns.Add(act);
+            _gridNames.Columns.Add(new DataGridViewTextBoxColumn { Name = "to", HeaderText = "New name / kept one", FillWeight = 22 });
+            _gridNames.Columns.Add(new DataGridViewTextBoxColumn { Name = "note", HeaderText = "Compared with the kept one", ReadOnly = true, FillWeight = 24 });
+            _gridNames.CurrentCellDirtyStateChanged += (s, e) => { if (_gridNames.IsCurrentCellDirty && !(_gridNames.CurrentCell is DataGridViewTextBoxCell)) _gridNames.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+            _gridNames.CellValueChanged += (s, e) => { if (!_filling && e.RowIndex >= 0) TakeNameCell(e.RowIndex, _gridNames.Columns[e.ColumnIndex].Name); };
+            _gridNames.DataError += (s, e) => e.ThrowException = false;
+
+            Control find = StyleUi.Row(new Label { Text = "Show", AutoSize = true, Margin = new Padding(0, 8, 3, 3) }, _nameKind, _onlyCopies,
+                new Label { Text = "Find", AutoSize = true, Margin = new Padding(10, 8, 3, 3) }, _nameFind);
+            Control pick = StyleUi.Row(StyleUi.Secondary("Select all", (s, e) => TickNames(_ => true)), StyleUi.Secondary("Select none", (s, e) => TickNames(_ => false)),
+                StyleUi.Secondary("Invert", (s, e) => TickNames(d => !_nameTicks.Contains(d))), StyleUi.Secondary("Tick merges only", (s, e) => TickNames(d => d.Action == NameAction.Merge)),
+                StyleUi.Primary("Apply ticked", (s, e) => ApplyNames2()), StyleUi.Secondary("Select inserts in drawing", (s, e) => SelectBlockInserts()));
+            Control note = ToolUi.Note("Every row comes with a decision: KSIA_ name; copies that would share a name: identical ones merge into the kept one (every insert and style " +
+                                       "repointed), different ones get _2, _3; blocks named after a drawing get KSIA_XREF_<number>. Change any Action or name, then Apply ticked (one UNDO).");
+            return Page(_gridNames, find, pick, note);
+        }
+
+        private void ReadNames()
+        {
+            using (_doc.LockDocument())
+            using (Transaction tr = _doc.Database.TransactionManager.StartOpenCloseTransaction())
+            {
+                _plan = NameMergeRules.Plan(NameMerge.Read(tr, _doc.Database));
+                tr.Commit();
+            }
+            _nameTicks.Clear();
+            foreach (NameDecision d in _plan) _nameTicks.Add(d);   // all ticked: one click applies the proposal
+            FillNames();
+        }
+
+        private IEnumerable<NameDecision> ShownNames()
+        {
+            string kind = _nameKind.SelectedIndex > 0 ? _nameKind.SelectedItem as string : null;
+            string q = _nameFind.Text.Trim();
+            var groupsWithCopies = new HashSet<string>(_plan.GroupBy(d => d.Group).Where(g => g.Count() > 1 || g.Any(d => d.Keeper != d.Item)).Select(g => g.Key));
+            return _plan.Where(d => (kind == null || d.Item.Kind == kind)
+                                 && (!_onlyCopies.Checked || groupsWithCopies.Contains(d.Group))
+                                 && (q.Length == 0 || d.Item.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || (d.To ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0))
+                        .OrderBy(d => d.Group).ThenBy(d => d.Item == d.Keeper ? 0 : 1).ThenBy(d => d.Item.Name);
+        }
+
+        private static string ActionText(NameDecision d) => d.Action == NameAction.Merge ? ActMerge : d.Action == NameAction.Keep ? ActKeep : ActRename;
+
+        private static string Compared(NameDecision d)
+        {
+            if (d.Keeper == null || d.Item == d.Keeper) return d.Why;
+            bool same = !string.IsNullOrEmpty(d.Item.Fingerprint) && d.Item.Fingerprint == d.Keeper.Fingerprint;
+            string kept = $"kept: {d.Keeper.Name} ({d.Keeper.Where})";
+            if (d.Action == NameAction.Merge) return same ? "identical; " + kept : "CONTENTS DIFFER: after the merge they show as the kept one; " + kept;
+            return (same ? "identical (could merge); " : "different; ") + kept;
+        }
+
+        private void FillNames()
+        {
+            _filling = true;
+            _gridNames.Rows.Clear();
+            foreach (NameDecision d in ShownNames())
+            {
+                int i = _gridNames.Rows.Add(_nameTicks.Contains(d), d.Item.Kind, d.Item.Name, d.Item.Where, ActionText(d), d.Action == NameAction.Merge ? d.Into?.Name : d.To, Compared(d));
+                DataGridViewRow row = _gridNames.Rows[i];
+                row.Tag = d;
+                row.Cells["to"].ReadOnly = d.Action != NameAction.Rename;
+                if (d.Action == NameAction.Merge) row.Cells["action"].Style.ForeColor = Color.DarkGreen;
+                if (Compared(d).StartsWith("CONTENTS DIFFER", StringComparison.Ordinal)) row.Cells["note"].Style.ForeColor = Color.Firebrick;
+            }
+            _filling = false;
+            _status.Text = $"Blocks and styles: {_plan.Count(d => d.Action == NameAction.Rename)} to rename, {_plan.Count(d => d.Action == NameAction.Merge)} to merge; " +
+                           $"{_gridNames.Rows.Count} shown, {_nameTicks.Count} ticked.";
+        }
+
+        private void TakeNameCell(int rowIndex, string column)
+        {
+            DataGridViewRow row = _gridNames.Rows[rowIndex];
+            if (!(row.Tag is NameDecision d)) return;
+            if (column == "tick") { if (row.Cells["tick"].Value is bool b && b) _nameTicks.Add(d); else _nameTicks.Remove(d); return; }
+            if (column == "to" && d.Action == NameAction.Rename)
+            {
+                string to = (row.Cells["to"].Value as string ?? "").Trim();
+                if (to.Length > 0) d.To = to; else { _filling = true; row.Cells["to"].Value = d.To; _filling = false; }
+                return;
+            }
+            if (column != "action") return;
+            string a = row.Cells["action"].Value as string;
+            if (a == ActMerge)
+            {
+                if (d.Keeper == null || d.Keeper == d.Item)
+                {
+                    MessageBox.Show(this, "This is the one kept for its name: there is nothing to merge it into. Merge the others into it.", Text);
+                }
+                else { d.Action = NameAction.Merge; d.Into = d.Keeper; d.To = d.Target; _nameTicks.Add(d); }
+            }
+            else if (a == ActRename)
+            {
+                if (d.Action != NameAction.Rename)
+                {
+                    d.Action = NameAction.Rename; d.Into = null;
+                    var used = new HashSet<string>(_plan.Where(x => x != d && x.Item.Kind == d.Item.Kind && x.Action == NameAction.Rename).Select(x => x.To), StringComparer.OrdinalIgnoreCase);
+                    int n = 2; string to;
+                    do { to = $"{d.Target}_{n++}"; } while (used.Contains(to));
+                    d.To = d.Item == d.Keeper ? d.Target : to;
+                }
+                _nameTicks.Add(d);
+            }
+            else if (a == ActKeep) { d.Action = NameAction.Keep; _nameTicks.Remove(d); }
+            FillNames();
+        }
+
+        private void TickNames(Func<NameDecision, bool> tick)
+        {
+            foreach (DataGridViewRow row in _gridNames.Rows)
+                if (row.Tag is NameDecision d && d.Action != NameAction.Keep)
+                {
+                    if (tick(d)) _nameTicks.Add(d); else _nameTicks.Remove(d);
+                }
+            FillNames();
+        }
+
+        private void ApplyNames2()
+        {
+            List<NameDecision> chosen = _plan.Where(d => _nameTicks.Contains(d) && d.Action != NameAction.Keep).ToList();
+            if (chosen.Count == 0) { MessageBox.Show(this, "Tick the rows to apply first.", Text); return; }
+            int merges = chosen.Count(d => d.Action == NameAction.Merge);
+            int differ = chosen.Count(d => d.Action == NameAction.Merge && d.Item.Fingerprint != d.Keeper?.Fingerprint);
+            if (MessageBox.Show(this, $"Rename {chosen.Count - merges} and merge {merges} item(s)?" +
+                                      (differ > 0 ? $"\n\n{differ} merge(s) join items whose contents differ: those inserts will show as the kept one." : "") +
+                                      "\n\nA merged copy still used by something this tool does not reach (a Civil 3D style) is kept under its own name. UNDO brings everything back.",
+                    Text, MessageBoxButtons.OKCancel, differ > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question) != DialogResult.OK) return;
+            Run("Blocks and styles", () =>
+            {
+                using (_doc.LockDocument())
+                using (Transaction tr = _doc.Database.TransactionManager.StartTransaction())
+                {
+                    string log = NameMerge.Apply(tr, _doc.Database, chosen);
+                    tr.Commit();
+                    return log;
+                }
+            });
+        }
+
+        private void SelectBlockInserts()
+        {
+            if (!Ready()) return;
+            var names = new HashSet<string>(_gridNames.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Tag as NameDecision).Where(d => d != null && d.Item.Kind == "block").Select(d => d.Item.Name), StringComparer.OrdinalIgnoreCase);
+            if (names.Count == 0) { MessageBox.Show(this, "Select block rows in the list first.", Text); return; }
+            var ids = new List<ObjectId>();
+            using (_doc.LockDocument())
+            using (Transaction tr = _doc.Database.TransactionManager.StartOpenCloseTransaction())
+            {
+                var space = (BlockTableRecord)tr.GetObject(_doc.Database.CurrentSpaceId, OpenMode.ForRead);
+                foreach (ObjectId id in space)
+                    if (tr.GetObject(id, OpenMode.ForRead) is BlockReference br && !(br is Table) && names.Contains(((BlockTableRecord)tr.GetObject(br.BlockTableRecord, OpenMode.ForRead)).Name)) ids.Add(id);
+                tr.Commit();
+            }
+            using (_doc.LockDocument()) _doc.Editor.SetImpliedSelection(ids.ToArray());
+            _status.Text = $"{ids.Count} insert(s) selected in the current space.";
+        }
+
         private static TableLayoutPanel Page(DataGridView grid, params Control[] top)
         {
             var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(10, 6, 10, 6), BackColor = StyleUi.Surface };
@@ -212,6 +401,7 @@ namespace C3DProTools.Features.Standards
                 _template = LayerAudit.TemplateLayers(LayerAudit.TemplatePath()).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
                 Fill();
                 FillZero();
+                ReadNames();
             }
             catch (Exception ex) { C3DProLogger.Error("Layer Manager: reading failed", ex); _status.Text = "Reading failed: " + ex.Message; }
             finally { Cursor = Cursors.Default; }

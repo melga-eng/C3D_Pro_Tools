@@ -31,6 +31,10 @@ namespace C3DProTools.Features.Standards
         public string To;            // Rename: the new name; Merge: the name of the item it merges into
         public NamedItem Into;       // Merge: the item it merges into
         public string Why = "";
+        /// <summary>The item the group keeps (the holder of the name, or the one renamed to it): what a merge goes into.</summary>
+        public NamedItem Keeper;
+        /// <summary>The group's target name.</summary>
+        public string Target;
         /// <summary>Items that share a target name: the group shown and compared together.</summary>
         public string Group;
     }
@@ -47,6 +51,8 @@ namespace C3DProTools.Features.Standards
         /// <summary>KSIA_XREF_531101 for a block named only after drawing ...-531101 (revision kept when the name has one).</summary>
         public static string DrawingBlockName(string name)
         {
+            // Only a block named after a whole drawing number (review finding: "Valve-531101" is a block name, not a drawing).
+            if (!NamePrefix.IsDrawingName(name)) return null;
             Match m = DrawingNo.Match((name ?? "").Trim());
             if (!m.Success) return null;
             return NamePrefix.Ksia + "XREF_" + m.Groups["no"].Value + (m.Groups["rev"].Success ? "-" + m.Groups["rev"].Value : "");
@@ -73,20 +79,20 @@ namespace C3DProTools.Features.Standards
                     string group = $"{byKind.Key}: {target}";
                     if (keeper != holder)
                     {
-                        result.Add(new NameDecision { Item = keeper, Action = NameAction.Rename, To = target, Group = group, Why = members.Count > 1 ? "the most used of the copies" : "KSIA_ name" });
+                        result.Add(new NameDecision { Item = keeper, Keeper = keeper, Target = target, Action = NameAction.Rename, To = target, Group = group, Why = members.Count > 1 ? "the most used of the copies" : "KSIA_ name" });
                         taken.Add(target);
                     }
                     int n = 2;
                     foreach (NamedItem other in members.Where(i => i != keeper))
                     {
                         if (!string.IsNullOrEmpty(other.Fingerprint) && other.Fingerprint == keeper.Fingerprint)
-                            result.Add(new NameDecision { Item = other, Action = NameAction.Merge, Into = keeper, To = target, Group = group, Why = "identical to " + target });
+                            result.Add(new NameDecision { Item = other, Keeper = keeper, Target = target, Action = NameAction.Merge, Into = keeper, To = target, Group = group, Why = "identical to " + target });
                         else
                         {
                             string to;
                             do { to = $"{target}_{n++}"; } while (taken.Contains(to));
                             taken.Add(to);
-                            result.Add(new NameDecision { Item = other, Action = NameAction.Rename, To = to, Group = group, Why = $"different from {target}: kept as its own" });
+                            result.Add(new NameDecision { Item = other, Keeper = keeper, Target = target, Action = NameAction.Rename, To = to, Group = group, Why = $"different from {target}: kept as its own" });
                         }
                     }
                 }

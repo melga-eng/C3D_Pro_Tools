@@ -89,10 +89,41 @@ namespace C3DProTools.Features.Standards
                 try { Extents3d x = e.GeometricExtents; ext = $"{R(x.MinPoint.X - b.Origin.X)},{R(x.MinPoint.Y - b.Origin.Y)},{R(x.MaxPoint.X - b.Origin.X)},{R(x.MaxPoint.Y - b.Origin.Y)}"; }
                 catch (System.Exception) { ext = "-"; }
                 string extra = e is AttributeDefinition ad ? "|" + ad.Tag : e is BlockReference br ? "|" + br.Name : e is DBText t ? "|" + t.TextString : e is MText m ? "|" + m.Contents : "";
-                lines.Add($"{e.GetType().Name}|{e.Layer}|{e.ColorIndex}|{ext}{extra}");
+                // The geometry itself, not only its box (review finding: two blocks with opposite diagonals of one square
+                // have the same extents).
+                lines.Add($"{e.GetType().Name}|{e.Layer}|{e.ColorIndex}|{e.Linetype}|{ext}{extra}|{Shape(e, b.Origin)}");
             }
             lines.Sort(StringComparer.Ordinal);
             return Hash(string.Join("\n", lines));
+        }
+
+        /// <summary>An object's defining points from the block's base point: ends, vertices, centres, radii, positions, angles.</summary>
+        private static string Shape(Entity e, Autodesk.AutoCAD.Geometry.Point3d o)
+        {
+            string P(Autodesk.AutoCAD.Geometry.Point3d p) => $"{R(p.X - o.X)},{R(p.Y - o.Y)},{R(p.Z - o.Z)}";
+            try
+            {
+                switch (e)
+                {
+                    case Polyline pl:
+                    {
+                        var sb = new StringBuilder(pl.Closed ? "C" : "O");
+                        for (int i = 0; i < pl.NumberOfVertices; i++) sb.Append($";{P(pl.GetPoint3dAt(i))},{R(pl.GetBulgeAt(i))},{R(pl.GetStartWidthAt(i))},{R(pl.GetEndWidthAt(i))}");
+                        return sb.ToString();
+                    }
+                    case Circle c: return $"{P(c.Center)};{R(c.Radius)}";
+                    case Arc a: return $"{P(a.Center)};{R(a.Radius)};{R(a.StartAngle)};{R(a.EndAngle)}";
+                    case Line l: return $"{P(l.StartPoint)};{P(l.EndPoint)}";
+                    case Curve cv: return $"{P(cv.StartPoint)};{P(cv.EndPoint)};{R(cv.GetDistanceAtParameter(cv.EndParam))}";
+                    case BlockReference br: return $"{P(br.Position)};{R(br.Rotation)};{R(br.ScaleFactors.X)},{R(br.ScaleFactors.Y)}";
+                    case DBText t: return $"{P(t.Position)};{R(t.Height)};{R(t.Rotation)}";
+                    case MText m: return $"{P(m.Location)};{R(m.TextHeight)};{R(m.Rotation)};{R(m.Width)}";
+                    case Hatch h: return $"{h.PatternName};{R(h.PatternScale)};{R(h.PatternAngle)};{R(h.Area)}";
+                    case DBPoint pt: return P(pt.Position);
+                    default: return "";
+                }
+            }
+            catch (System.Exception) { return "?"; }
         }
 
         private static string TextPrint(TextStyleTableRecord t) =>
@@ -101,8 +132,10 @@ namespace C3DProTools.Features.Standards
 
         private static string LinetypePrint(LinetypeTableRecord l)
         {
-            var sb = new StringBuilder($"{R(l.PatternLength)}|{l.NumDashes}");
-            for (int i = 0; i < l.NumDashes; i++) sb.Append($"|{R(l.DashLengthAt(i))},{l.ShapeNumberAt(i)},{l.TextAt(i)},{R(l.ShapeScaleAt(i))}");
+            var sb = new StringBuilder($"{R(l.PatternLength)}|{l.NumDashes}|{l.IsScaledToFit}");
+            // Shape and text placement too (review finding: offsets and rotations change how a complex linetype looks).
+            for (int i = 0; i < l.NumDashes; i++)
+                sb.Append($"|{R(l.DashLengthAt(i))},{l.ShapeNumberAt(i)},{l.TextAt(i)},{R(l.ShapeScaleAt(i))},{R(l.ShapeOffsetAt(i).X)},{R(l.ShapeOffsetAt(i).Y)},{R(l.ShapeRotationAt(i))},{l.ShapeIsUcsOrientedAt(i)},{l.ShapeStyleAt(i).Handle}");
             return sb.ToString();
         }
 
@@ -113,7 +146,10 @@ namespace C3DProTools.Features.Standards
         {
             string Name(ObjectId id) => id.IsNull ? "" : Plain((tr.GetObject(id, OpenMode.ForRead) as SymbolTableRecord)?.Name ?? "");
             return string.Join("|", R(d.Dimscale), R(d.Dimasz), R(d.Dimtxt), R(d.Dimexe), R(d.Dimexo), R(d.Dimgap), d.Dimdec, R(d.Dimlfac), d.Dimtad, d.Dimtih, d.Dimtoh,
-                               d.Dimclrd.ColorIndex, d.Dimclre.ColorIndex, d.Dimclrt.ColorIndex, Name(d.Dimtxsty), Name(d.Dimblk), Name(d.Dimblk1), Name(d.Dimblk2), d.Dimlunit, R(d.Dimrnd));
+                               d.Dimclrd.ColorIndex, d.Dimclre.ColorIndex, d.Dimclrt.ColorIndex, Name(d.Dimtxsty), Name(d.Dimblk), Name(d.Dimblk1), Name(d.Dimblk2), d.Dimlunit, R(d.Dimrnd),
+                               // What the numbers read like (review finding: DIMPOST "<>mm" vs "<>m").
+                               d.Dimpost, d.Dimapost, d.Dimalt, d.Dimzin, R(d.Dimtfac), d.Dimfrac, d.Dimdsep, d.Dimtol, d.Dimlim, R(d.Dimtp), R(d.Dimtm), d.Dimtdec, d.Dimaunit, d.Dimadec,
+                               Name(d.Dimldrblk), Name(d.Dimltype), R(d.Dimcen), d.Dimsd1, d.Dimsd2, d.Dimse1, d.Dimse2, d.Dimtix, d.Dimtofl, d.Dimsoxd, d.Dimjust, d.Dimtmove);
         }
 
         // =====================================================================================
