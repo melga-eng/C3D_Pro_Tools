@@ -61,6 +61,31 @@ namespace C3DProTools
         public override string ToString() => Layout;
     }
 
+    /// <summary>A hatch look captured as values (pattern, scale, angle, colour, layer), so it outlives the hatch it was read from.</summary>
+    internal sealed class HatchStyle
+    {
+        public HatchPatternType Type;
+        public string Pattern = "", Layer = "";
+        public double Scale = 1, Angle;
+        public Autodesk.AutoCAD.Colors.Color Color;
+
+        public static HatchStyle From(Hatch h) => new HatchStyle { Type = h.PatternType, Pattern = h.PatternName, Layer = h.Layer, Scale = h.PatternScale, Angle = h.PatternAngle, Color = h.Color };
+
+        public Features.Sheets.Application.HatchLook Look =>
+            new Features.Sheets.Application.HatchLook { Pattern = Pattern, Scale = Scale, Angle = Angle, Color = Color?.ToString() ?? "", Layer = Layer };
+
+        /// <summary>The pattern first (an angle on a hatch with no pattern is eInvalidInput), then scale and angle, then the pattern again so it is drawn with them.</summary>
+        public void ApplyTo(Hatch h)
+        {
+            h.Layer = Layer;
+            if (Color != null) h.Color = Color;
+            h.SetHatchPattern(Type, Pattern);
+            h.PatternScale = Scale;
+            h.PatternAngle = Angle;
+            h.SetHatchPattern(Type, Pattern);
+        }
+    }
+
     internal sealed class SheetIssue
     {
         public string Layout = "", Text = "";
@@ -446,6 +471,8 @@ namespace C3DProTools
                 }
             }
             if (!s.KeyTileTextId.IsNull && s.Tile.Length > 0) ReplaceText(tr, s.KeyTileTextId, null, s.Tile);
+            // The overall key map follows the tile first, also on sheets with no part (profiles; review finding).
+            UpdateKeyMap(tr, s, null, log);
             if (s.Part.Length == 0) return true;
             if (s.KeyHatchId.IsNull) { log?.Add($"{s.Layout}: the key plan has no hatch to mark the part."); return false; }
             var target = s.KeyTexts.FirstOrDefault(k => k.part.Equals(s.Part, StringComparison.OrdinalIgnoreCase));
@@ -454,9 +481,7 @@ namespace C3DProTools
             Point3d hc = Center(h);
             var now = s.KeyTexts.OrderBy(k => k.center.DistanceTo(hc)).First();
             if (now.id != target.id) h.TransformBy(Matrix3d.Displacement(target.center - now.center));
-            // The overall key map follows too (your report 2026-11-26: it stayed on the source sheet's part).
-            UpdateKeyMap(tr, s, ObjectId.Null, log);
-            return true;
+           return true;
         }
 
         /// <summary>The part the key plan's hatch marks now, or "".</summary>
@@ -509,7 +534,12 @@ namespace C3DProTools
             double minX = main.Min(f => f.c.X) - pitch.dx / 2, maxX = main.Max(f => f.c.X) + pitch.dx / 2;
             double minY = main.Min(f => f.c.Y) - pitch.dy / 2, maxY = main.Max(f => f.c.Y) + pitch.dy / 2;
             foreach ((ObjectId id, Point3d c) in hatches)
-                if (id != s.KeyHatchId && c.X >= minX && c.X <= maxX && c.Y >= minY && c.Y <= maxY) s.MapHatchIds.Add(id);
+            {
+                if (id == s.KeyHatchId || c.X < minX || c.X > maxX || c.Y < minY || c.Y > maxY) continue;
+                // No bigger than a tile: a legend or background hatch over the map is never taken for its mark (review finding).
+                var hb = Box((Entity)tr.GetObject(id, OpenMode.ForRead));
+                if (hb.maxX - hb.minX <= pitch.dx * 1.2 && hb.maxY - hb.minY <= pitch.dy * 1.2) s.MapHatchIds.Add(id);
+            }
         }
 
         public static Features.Sheets.Application.HatchLook LookOf(Hatch h) =>
@@ -535,58 +565,53 @@ namespace C3DProTools
         {
             if (s.Tile.Length == 0 || !s.MapTiles.TryGetValue(s.Tile, out Point3d c) || s.MapHatchIds.Count != 1) return false;
             var cell = Features.Sheets.Application.KeyMapGeometry.Cell((c.X, c.Y), s.MapPitch);
-            return Features.Sheets.Application.KeyMapGeometry.Covers(Box((Entity)tr.GetObject(s.MapHatchIds[0], OpenMode.ForRead)), cell, s.MapPitch);
+            var h = (Hatch)tr.GetObject(s.MapHatchIds[0], OpenMode.ForRead);
+            // Its box is the cell and it fills it (review finding: a triangle has the tile's box but half its area).
+            double area;
+            try { area = h.Area; } catch (Exception) { area = 0; }
+            return Features.Sheets.Application.KeyMapGeometry.Covers(Box(h), cell, s.MapPitch) && area >= 0.9 * s.MapPitch.dx * s.MapPitch.dy;
         }
 
         /// <summary>
         /// The key map's hatch on the sheet's whole tile: the old ones erased, one new hatch over the tile's cell in the look
         /// of <paramref name="lookFrom"/> (a hatch of the standard look; else this sheet's old map hatch, else its key plan hatch).
         /// </summary>
-        public static bool UpdateKeyMap(Transaction tr, SheetRecord s, ObjectId lookFrom, List<string> log)
+        public static bool UpdateKeyMap(Transaction tr, SheetRecord s, HatchStyle look, List<string> log)
         {
             if (s.MapTiles.Count == 0) return true;   // no key map on this sheet
             if (s.Tile.Length == 0 || !s.MapTiles.TryGetValue(s.Tile, out Point3d c)) { log?.Add($"{s.Layout}: tile {s.Tile} is not on the key map."); return false; }
-            if (KeyMapRight(tr, s)) { if (!lookFrom.IsNull) Restyle(tr, s.MapHatchIds[0], lookFrom); return true; }
-            ObjectId from = !lookFrom.IsNull ? lookFrom : s.MapHatchIds.Concat(new[] { s.KeyHatchId }).FirstOrDefault(id => !id.IsNull);
-            if (from.IsNull) { log?.Add($"{s.Layout}: no hatch to copy the look from."); return false; }
-            var r = (Hatch)tr.GetObject(from, OpenMode.ForRead);
+            if (KeyMapRight(tr, s)) { if (look != null) Restyle(tr, s.MapHatchIds[0], look); return true; }
+            if (look == null)
+            {
+                ObjectId from = s.MapHatchIds.Concat(new[] { s.KeyHatchId }).FirstOrDefault(id => !id.IsNull && !id.IsErased);
+                if (from.IsNull) { log?.Add($"{s.Layout}: no hatch to copy the look from."); return false; }
+                look = HatchStyle.From((Hatch)tr.GetObject(from, OpenMode.ForRead));
+            }
             var cell = Features.Sheets.Application.KeyMapGeometry.Cell((c.X, c.Y), s.MapPitch);
-            var h = new Hatch();
-            h.SetDatabaseDefaults(r.Database);
-            h.Layer = r.Layer;
-            h.Color = r.Color;
-            // The pattern first (an angle on a hatch with no pattern is eInvalidInput), then scale and angle, then the pattern
-            // again so it is drawn with them.
-            h.SetHatchPattern(r.PatternType, r.PatternName);
-            h.PatternScale = r.PatternScale;
-            h.PatternAngle = r.PatternAngle;
-            h.SetHatchPattern(r.PatternType, r.PatternName);
             var btr = (BlockTableRecord)tr.GetObject(s.BlockId, OpenMode.ForWrite);
+            var h = new Hatch();
+            h.SetDatabaseDefaults(btr.Database);
+            look.ApplyTo(h);
             btr.AppendEntity(h);
             tr.AddNewlyCreatedDBObject(h, true);
             // Four corners (a repeated first corner gives eInvalidInput); the loop closes by itself.
             var pts = new Point2dCollection { new Point2d(cell.minX, cell.minY), new Point2d(cell.maxX, cell.minY), new Point2d(cell.maxX, cell.maxY), new Point2d(cell.minX, cell.maxY) };
             h.AppendLoop(HatchLoopTypes.External | HatchLoopTypes.Polyline, pts, new DoubleCollection(new double[] { 0, 0, 0, 0 }));
             h.EvaluateHatch(true);
-            foreach (ObjectId old in s.MapHatchIds) tr.GetObject(old, OpenMode.ForWrite).Erase();
+            foreach (ObjectId old in s.MapHatchIds.Where(id => !id.IsErased)) tr.GetObject(old, OpenMode.ForWrite).Erase();
             s.MapHatchIds.Clear();
             s.MapHatchIds.Add(h.ObjectId);
             log?.Add($"{s.Layout}: the key map marks tile {s.Tile}.");
             return true;
         }
 
-        /// <summary>A hatch takes the look of another: layer, colour, pattern, scale, angle.</summary>
-        public static void Restyle(Transaction tr, ObjectId hatchId, ObjectId lookFrom)
+        /// <summary>A hatch takes a look: layer, colour, pattern, scale, angle. A hatch another fix already replaced is skipped (review finding).</summary>
+        public static void Restyle(Transaction tr, ObjectId hatchId, HatchStyle look)
         {
-            if (hatchId.IsNull || lookFrom.IsNull || hatchId == lookFrom) return;
-            var r = (Hatch)tr.GetObject(lookFrom, OpenMode.ForRead);
+            if (hatchId.IsNull || hatchId.IsErased || look == null) return;
             var h = (Hatch)tr.GetObject(hatchId, OpenMode.ForWrite);
-            if (LookOf(h).Equals(LookOf(r))) return;
-            h.Layer = r.Layer;
-            h.Color = r.Color;
-            h.PatternScale = r.PatternScale;
-            h.PatternAngle = r.PatternAngle;
-            h.SetHatchPattern(r.PatternType, r.PatternName);
+            if (LookOf(h).Equals(look.Look)) return;
+            look.ApplyTo(h);
             h.EvaluateHatch(true);
         }
 
@@ -973,7 +998,8 @@ namespace C3DProTools
             var hatchIds = sheets.SelectMany(x => x.MapHatchIds.Concat(new[] { x.KeyHatchId })).Where(id => !id.IsNull).Distinct().ToList();
             var looks = hatchIds.Select(id => (id, look: LookOf((Hatch)tr.GetObject(id, OpenMode.ForRead)))).ToList();
             Features.Sheets.Application.HatchLook standard = Features.Sheets.Application.KeyMapGeometry.Standard(looks.Select(l => l.look));
-            ObjectId standardId = standard == null ? ObjectId.Null : looks.First(l => l.look.Equals(standard)).id;
+            // The standard captured as values now: a fix that replaces a hatch never leaves a later fix without it (review finding).
+            HatchStyle standardLook = standard == null ? null : HatchStyle.From((Hatch)tr.GetObject(looks.First(l => l.look.Equals(standard)).id, OpenMode.ForRead));
             foreach (SheetRecord s in sheets)
             {
                 if (s.TitleBlockId.IsNull) { Add(s, $"No title block ({(string.IsNullOrWhiteSpace(p.TitleBlock) ? "no block with attributes" : "\"" + p.TitleBlock + "\" not found")})."); continue; }
@@ -986,14 +1012,14 @@ namespace C3DProTools
                         string marks = KeyMapTile(tr, s);
                         string why = s.MapHatchIds.Count == 0 ? "does not mark it" : s.MapHatchIds.Count > 1 ? $"has {s.MapHatchIds.Count} hatches" :
                                      marks.Length > 0 && marks != s.Tile ? $"marks tile {marks}" : "marks only part of it";
-                        Add(s, $"The key map {why}; the sheet is tile {s.Tile}.", $"Hatch the whole tile {s.Tile}", t => UpdateKeyMap(t, s, standardId, null));
+                        Add(s, $"The key map {why}; the sheet is tile {s.Tile}.", $"Hatch the whole tile {s.Tile}", t => UpdateKeyMap(t, s, standardLook, null));
                     }
                 }
                 if (standard != null)
                     foreach ((ObjectId id, Features.Sheets.Application.HatchLook look) in looks.Where(l => (l.id == s.KeyHatchId || s.MapHatchIds.Contains(l.id)) && !l.look.Equals(standard)))
                     {
                         ObjectId one = id;
-                        Add(s, $"The {(one == s.KeyHatchId ? "key plan" : "key map")} hatch differs from the other sheets: {look.Differences(standard)}.", "Match the other sheets", t => Restyle(t, one, standardId));
+                        Add(s, $"The {(one == s.KeyHatchId ? "key plan" : "key map")} hatch differs from the other sheets: {look.Differences(standard)}.", "Match the other sheets", t => Restyle(t, one, standardLook));
                     }
                 if (NumberTagOf(s, p) is string numberTag && s.HasAttr(numberTag) && s.Attr(numberTag) != s.Layout)
                     Add(s, $"Drawing number \"{s.Attr(numberTag)}\" differs from the layout name.", "Set it to the layout name",

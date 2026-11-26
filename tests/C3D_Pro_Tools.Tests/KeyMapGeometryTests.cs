@@ -37,6 +37,14 @@ namespace C3DProTools.Tests
             Assert.False(KeyMapGeometry.Covers((763, 553.6, 765.6, 555.6), cell, (5.2, 4.1)));
         }
 
+        [Fact]   // review finding 2026-11-26: scales a millionth apart must not split the vote
+        public void Nearly_equal_scales_count_as_one_look()
+        {
+            HatchLook L(double s) => new HatchLook { Pattern = "ANSI31", Scale = s, Color = "white", Layer = "L" };
+            var looks = new[] { L(0.11100049), L(0.11100049), L(0.11100049), L(0.11100051), L(0.11100051), L(0.11100051), L(0.261), L(0.261), L(0.261), L(0.261) };
+            Assert.True(System.Math.Abs(KeyMapGeometry.Standard(looks).Scale - 0.111) < 1e-5);
+        }
+
         [Fact]
         public void The_standard_look_is_the_most_common_one()
         {
