@@ -1,0 +1,61 @@
+# KSIA Central dry utilities. Source: tested handoff and gen.py, 2026-11-26. Clearance values remain provisional.
+SET	MV	01 DRY NETWORKS (Central) - Mine	DRY-01 MV (4602xx)	SRC	FCC-ZZ-MOD-EL-XX-4602;FCC-ZZ-MOD-EL-XX-MVDB	B	MV duct banks & pits + direct-buried cables (any 4602xx model)
+SET	LV	01 DRY NETWORKS (Central) - Mine	DRY-02 LV (4503xx)	SRC	FCC-ZZ-MOD-EL-XX-4503	B	LV network
+SET	FL	01 DRY NETWORKS (Central) - Mine	DRY-03 Fence Light (3504xx)	SRC	FCC-ZZ-MOD-EL-XX-3504	C	Fence light poles and cables
+SET	ICT	01 DRY NETWORKS (Central) - Mine	DRY-04 ICT (0005xx)	SRC	FCC-ZZ-MOD-IC-XX-0005	B	ICT duct banks and manholes
+SET	NAV	01 DRY NETWORKS (Central) - Mine	DRY-05 NAVAIDS (0081xx)	SRC	FCC-ZZ-MOD-NV-XX-0081	B	NAVAIDS ducts and pull pits
+SET	MET	01 DRY NETWORKS (Central) - Mine	DRY-06 MET (0080xx)	SRC	FCC-ZZ-MOD-MT-XX-0080	B	MET ducts, pull pits, equipment
+SET	SD1	02 PROPOSED UTILITIES/Storm Drainage	PR-SD-01 Storm Network FCC (000101)	SRC	SW00020136002C-C00110-FCC-ZZ-MOD-IF-XX-000101	A	Storm pipes, manholes, culverts
+SET	SD2	02 PROPOSED UTILITIES/Storm Drainage	PR-SD-02 Storm Network JCB (000101)	SRC	SW00660053001D-C00002-JCB-ZZ-MOD-IF-XX-000101	A	Storm pipes, manholes
+SET	SD3	02 PROPOSED UTILITIES/Storm Drainage	PR-SD-03 Culverts JCB (000103)	SRC	IF-XX-000103	A	Box / window culverts
+SET	SD4	02 PROPOSED UTILITIES/Storm Drainage	PR-SD-04 Swales & Channels (008757)	SRC	CE-XX-008757	A	Swale tops, tie-ins
+SET	FF	02 PROPOSED UTILITIES	PR-FF Fire Fighting (250001)	SRC	FL-XX-250001	B	Fire main pressure pipes, chambers
+SET	AGL1	02 PROPOSED UTILITIES/AGL	PR-AGL-01 Primary Duct & PIT FCC (048491)	SRC	FCC-ZZ-MOD-EL-XX-048491|!SwdrPipe	B	AGL primary encased ducts, pull pits (storm pipe layer excluded)
+SET	AGL2	02 PROPOSED UTILITIES/AGL	PR-AGL-02 Secondary Ducts FCC (048492, 048494-048497)	SRC	FCC-ZZ-MOD-EL-XX-048492;FCC-ZZ-MOD-EL-XX-048494;FCC-ZZ-MOD-EL-XX-048495;FCC-ZZ-MOD-EL-XX-048496;FCC-ZZ-MOD-EL-XX-048497	B	AGL secondary ducts by area
+SET	AGL3	02 PROPOSED UTILITIES/AGL	PR-AGL-03 Pull Pits FCC (048493)	SRC	FCC-ZZ-MOD-EL-XX-048493	A	AGL pull pits (rigid)
+SET	AGL4	02 PROPOSED UTILITIES/AGL	PR-AGL-04 Appurtenance - Lights FCC (048490)	SRC	FCC-ZZ-MOD-EL-XX-048490	B	Light fittings and bases
+SET	METJ	02 PROPOSED UTILITIES	PR-MET Systems JCB (008103, 008104)	SRC	MT-XX-008103;MT-XX-008104	B	Other-party MET ducts/equipment
+SET	PAV	02 PROPOSED UTILITIES	PR-PAV Pavement Corridors (008756)	SRC	-COR.dwg	A	Runway, taxiway, airside road pavement layers
+SET	FGL	02 PROPOSED UTILITIES	PR-REF Finished Grade Surface JCB (008356)	SRC	CE-XX-008356	-	Reference only (surface)
+SET	EWD	03 EXISTING/Enabling Works	EW-01 Networks (CS, EL, IC)	SRC	MGC-XX-MOD-CS;MGC-XX-MOD-EL;MGC-XX-MOD-IC	B	As-built ducts, cables, manholes, AGL duct
+SET	EWR	03 EXISTING/Enabling Works	EW-02 Roads (TR)	SRC	MGC-XX-MOD-TR	A	As-built road pavement, sign poles
+SET	EWS	03 EXISTING/Enabling Works	EW-03 Surfaces (CE) - ref	SRC	MGC-XX-MOD-CE	-	Reference only (surfaces)
+SET	XHYD	03 EXISTING/Existing Wet	EX-WET-01 Water Supply HYD	SRC	Water_Supply_HYD.dwg	B	Existing hydrant water (pressure)
+SET	XPOT	03 EXISTING/Existing Wet	EX-WET-02 Water Supply POT	SRC	Water_Supply_POT.dwg	B	Existing potable water (pressure)
+SET	XIRR	03 EXISTING/Existing Wet	EX-WET-03 Water Supply IRR	SRC	Water_Supply_IR.dwg	B	Existing irrigation (pressure)
+SET	XSEW	03 EXISTING/Existing Wet	EX-WET-04 Sewerage	SRC	Sewerage.dwg	A	Existing sewer (gravity)
+SET	XDRN	03 EXISTING/Existing Wet	EX-WET-05 Drainage	SRC	Drainage.dwg	A	Existing storm drainage (gravity)
+SET	XEL	03 EXISTING/Existing Dry	EX-DRY-01 Electricity	SRC	Electricity.dwg	B	Existing power
+SET	XCOM	03 EXISTING/Existing Dry	EX-DRY-02 Communication	SRC	Communication.dwg	B	Existing telecom
+SET	XFU	03 EXISTING/Existing Other	EX-OTH-01 Fuel	SRC	Fuel.dwg	A*	Existing fuel (hazardous - exception)
+SET	XUN	03 EXISTING/Existing Other	EX-OTH-02 Unknown & Suspected	SRC	Unknown.dwg;Suspected_Utility.dwg	B	Unidentified services
+SET	XBLD	03 EXISTING/Existing Other	EX-REF Buildings & Topo (Revit tiles)	SRC	.rvt	-	Reference only
+SET	DEMO	03 EXISTING	EX-REF Demolition Clouds	LAYER	DEMOLISH_REVCLOUDS	-	Reference only
+NETWORK	MV	01	MV	Power
+NETWORK	LV	02	LV	Power
+NETWORK	FL	03	Fence Light	Power
+NETWORK	ICT	04	ICT	Telecom
+NETWORK	NAV	05	NAVAIDS	Telecom
+NETWORK	MET	06	MET	Telecom
+TARGET	PR-Storm Drainage	SD1;SD2;SD3;SD4	A	300	Provisional
+TARGET	PR-Fire Fighting	FF	B	300	Provisional
+TARGET	PR-AGL Primary	AGL1	B		
+TARGET	PR-AGL Secondary	AGL2;AGL3	B		
+TARGET	PR-AGL Appurtenance	AGL4	B		
+TARGET	PR-MET Systems JCB	METJ	B		
+TARGET	PR-Pavement	PAV	A		
+TARGET	EW-Networks	EWD	B		
+TARGET	EW-Roads	EWR	A		
+TARGET	EX-Wet Gravity (SEW, DRN)	XSEW;XDRN	A	300	Provisional
+TARGET	EX-Wet Pressure (HYD, POT, IRR)	XHYD;XPOT;XIRR	B	300	Provisional
+TARGET	EX-Dry (Electric, Telecom)	XEL;XCOM	B		
+TARGET	EX-Fuel	XFU	A*	300	Provisional
+TARGET	EX-Unknown & Suspected	XUN	B		
+RULE	AA	A	5
+RULE	AB	A	5
+RULE	AC	B	10
+RULE	BB	B	10
+RULE	BC	C	10
+RULE	CC	C	10
+RULE	A*	A	5
+POWER-TELECOM	300	Provisional

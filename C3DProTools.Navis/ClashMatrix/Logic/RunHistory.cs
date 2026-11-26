@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+namespace C3DProTools.Navis.ClashMatrix
+{
+    public sealed class MatrixRunRow
+    {
+        public string Network { get; set; } = "";
+        public string TestId { get; set; } = "";
+        public string Test { get; set; } = "";
+        public string Type { get; set; } = "";
+        public double ToleranceMm { get; set; }
+        public int Total { get; set; }
+        public int New { get; set; }
+        public int Active { get; set; }
+        public int Reviewed { get; set; }
+        public int Approved { get; set; }
+        public int Resolved { get; set; }
+        public double Seconds { get; set; }
+        public string Error { get; set; } = "";
+        public string PresentResultIds { get; set; } = "";
+        public int? NewSincePrevious { get; set; }
+        public int? ResolvedSincePrevious { get; set; }
+        public string Comparison { get; set; } = "First successful run";
+        public string PreviousRun { get; set; } = "";
+    }
+    public static class RunHistory
+    {
+        static readonly string[] Headers = { "Network", "Test ID", "Test", "Type", "Tolerance mm", "Total", "New", "Active", "Reviewed", "Approved", "Resolved", "Seconds", "Error", "Present result GUIDs", "New since previous", "Resolved since previous", "Comparison", "Previous run" };
+        public static string Folder(string project, string nwf) => Path.Combine(ProjectFiles.DataFolder(project), "Run Reports", Path.GetFileNameWithoutExtension(nwf));
+        public static string Write(string folder, IList<MatrixRunRow> rows)
+        {
+            Directory.CreateDirectory(folder);
+            var previous = new Dictionary<string, Tuple<MatrixRunRow, string>>(StringComparer.Ordinal);
+            foreach (string path in Directory.EnumerateFiles(folder, "Clash Run_*.csv").OrderByDescending(p => Path.GetFileName(p), StringComparer.Ordinal))
+            {
+                foreach (var old in Read(path).Where(r => r.Error.Length == 0)) if (!previous.ContainsKey(old.TestId)) previous[old.TestId] = Tuple.Create(old, Path.GetFileName(path));
+                if (rows.All(r => previous.ContainsKey(r.TestId))) break;
+            }
+            foreach (var row in rows)
+            {
+                if (row.Error.Length > 0) { row.Comparison = "Run failed — no comparison"; continue; }
+                if (!previous.TryGetValue(row.TestId, out var old)) continue;
+                row.PreviousRun = old.Item2;
+                if (old.Item1.Type != row.Type || Math.Abs(old.Item1.ToleranceMm - row.ToleranceMm) > .000001)
+                { row.Comparison = "Settings changed — no comparison"; continue; }
+                Compare(row, old.Item1); row.Comparison = "Compared by result GUID";
+            }
+            string pathOut = Path.Combine(folder, "Clash Run_" + ProjectFiles.Stamp() + ".csv");
+            CsvTable.Write(pathOut, new[] { Headers }.Concat(rows.Select(Values)));
+            return pathOut;
+        }
+        public static void Compare(MatrixRunRow current, MatrixRunRow previous)
+        {
+            var now = new HashSet<string>(MatrixDefinition.Keys(current.PresentResultIds)); var old = new HashSet<string>(MatrixDefinition.Keys(previous.PresentResultIds));
+            current.NewSincePrevious = now.Except(old).Count(); current.ResolvedSincePrevious = old.Except(now).Count();
+        }
+        public static List<MatrixRunRow> Read(string path)
+        {
+            var rows = CsvTable.Read(path);
+            if (rows.Count == 0 || !Headers.SequenceEqual(rows[0])) return new List<MatrixRunRow>(); // legacy runner files have no result identities.
+            return rows.Skip(1).Select(r => new MatrixRunRow { Network = r[0], TestId = r[1], Test = r[2], Type = r[3], ToleranceMm = double.Parse(r[4], CultureInfo.InvariantCulture), Total = int.Parse(r[5]), New = int.Parse(r[6]), Active = int.Parse(r[7]), Reviewed = int.Parse(r[8]), Approved = int.Parse(r[9]), Resolved = int.Parse(r[10]), Seconds = double.Parse(r[11], CultureInfo.InvariantCulture), Error = r[12], PresentResultIds = r[13], NewSincePrevious = r[14].Length == 0 ? (int?)null : int.Parse(r[14]), ResolvedSincePrevious = r[15].Length == 0 ? (int?)null : int.Parse(r[15]), Comparison = r[16], PreviousRun = r[17] }).ToList();
+        }
+        static string[] Values(MatrixRunRow r) => new[] { r.Network, r.TestId, r.Test, r.Type, r.ToleranceMm.ToString("0.###", CultureInfo.InvariantCulture), r.Total.ToString(), r.New.ToString(), r.Active.ToString(), r.Reviewed.ToString(), r.Approved.ToString(), r.Resolved.ToString(), r.Seconds.ToString("0.0", CultureInfo.InvariantCulture), r.Error, r.PresentResultIds, r.NewSincePrevious?.ToString() ?? "", r.ResolvedSincePrevious?.ToString() ?? "", r.Comparison, r.PreviousRun };
+        public static void Export(string path, IList<MatrixRunRow> rows)
+        {
+            WorkbookTables.Write(path, new[] {
+                new WorkbookTable("By Network", new[] { "Network", "Tests", "Errors", "Present clashes", "Reviewed", "Approved", "Resolved", "New since previous", "Resolved since previous", "Comparison" },
+                    rows.GroupBy(r => r.Network).Select(g => new[] { g.Key, g.Count().ToString(), g.Count(r => r.Error.Length > 0).ToString(), g.Sum(r => r.Total - r.Resolved).ToString(), g.Sum(r => r.Reviewed).ToString(), g.Sum(r => r.Approved).ToString(), g.Sum(r => r.Resolved).ToString(), g.All(r => r.NewSincePrevious.HasValue) ? g.Sum(r => r.NewSincePrevious.Value).ToString() : "n.a.", g.All(r => r.ResolvedSincePrevious.HasValue) ? g.Sum(r => r.ResolvedSincePrevious.Value).ToString() : "n.a.", g.All(r => r.NewSincePrevious.HasValue) ? "Comparable runs" : "See per-test comparison; first run, changed settings or failures" }), new[] { 24d, 12, 12, 22, 15, 15, 15, 24, 28, 70 }),
+                new WorkbookTable("By Test", Headers.Where((h, i) => i != 13), rows.Select(r => Values(r).Where((v, i) => i != 13).ToArray()), new[] { 22d, 42, 65, 14, 18, 12, 12, 12, 14, 14, 14, 14, 55, 24, 28, 48, 50 })
+            });
+        }
+    }
+    public sealed class MatrixRunOptions
+    {
+        public List<string> Networks { get; set; } = new List<string>();
+        public bool Hard { get; set; } = true;
+        public bool Clearance { get; set; } = true;
+        public string Priorities { get; set; } = "ABC";
+        public bool Matches(string name, bool clearance)
+        {
+            int at = (name ?? "").IndexOf(" | ", StringComparison.Ordinal);
+            if (at <= 0 || name.Length < at + 5) return false;
+            string net = name.Substring(0, at), p = name.Substring(at + 3, 1);
+            return Networks.Any(n => n == "*" || n.Equals(net, StringComparison.OrdinalIgnoreCase) || net.Split(' ').Any(w => w.Equals(n, StringComparison.OrdinalIgnoreCase))) && (clearance ? Clearance : Hard) && Priorities.Contains(p) && "ABC".Contains(p);
+        }
+    }
+}

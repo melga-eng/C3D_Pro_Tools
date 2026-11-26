@@ -68,6 +68,13 @@
 				<File Id="NavisIconLink16" Name="CivilLink_16.png" Source="$(var.C3DProTools.Navis.TargetDir)CivilLink_16.png" />
 				<File Id="NavisIconLink32" Name="CivilLink_32.png" Source="$(var.C3DProTools.Navis.TargetDir)CivilLink_32.png" />
 			</Component>
+			<Component Id="ClashMatrixHost" Directory="NavisAddinFolder">
+				<File Id="ClashMatrixHostExe" Name="ClashMatrix.Automation.exe" Source="$(var.C3DProTools.Navis.TargetDir)ClashMatrix.Automation.exe" KeyPath="yes" />
+				<File Id="ClashMatrixHostConfig" Name="ClashMatrix.Automation.exe.config" Source="$(var.C3DProTools.Navis.TargetDir)ClashMatrix.Automation.exe.config" />
+			</Component>
+			<Component Id="ClashMatrixAutomation" Directory="NavisAddinFolder">
+				<File Id="ClashMatrixAutomationDll" Name="Autodesk.Navisworks.Automation.dll" Source="$(var.C3DProTools.Navis.TargetDir)Autodesk.Navisworks.Automation.dll" KeyPath="yes" />
+			</Component>
 			<Component Id="NavisRibbonEnUs" Directory="NavisAddinEnUsFolder">
 				<File Id="NavisRibbonXamlEnUs" Name="C3DProRibbon.xaml" Source="$(var.C3DProTools.Navis.TargetDir)en-US\C3DProRibbon.xaml" KeyPath="yes" />
 			</Component>

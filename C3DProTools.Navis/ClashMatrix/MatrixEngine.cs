@@ -1,0 +1,386 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Xml.Linq;
+using Autodesk.Navisworks.Api;
+using Autodesk.Navisworks.Api.Clash;
+
+namespace C3DProTools.Navis.ClashMatrix
+{
+    public sealed class MatrixChange
+    {
+        public string Action { get; set; }
+        public string Kind { get; set; }
+        public string Key { get; set; }
+        public string Name { get; set; }
+        public string Detail { get; set; }
+    }
+    public sealed class MatrixIssue
+    {
+        public string Severity { get; set; }
+        public string Item { get; set; }
+        public string Message { get; set; }
+    }
+    public sealed class MatrixBindings
+    {
+        public Dictionary<string, Guid> Sets { get; } = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        public Dictionary<string, Guid> Tests { get; } = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        public static string PathFor(string project, string nwf) => Path.Combine(ProjectFiles.DataFolder(project), "State", Path.GetFileName(nwf) + ".xml");
+        public static MatrixBindings Read(string path)
+        {
+            var state = new MatrixBindings(); if (!File.Exists(path)) return state;
+            var xml = XDocument.Load(path);
+            foreach (var e in xml.Root.Elements())
+            {
+                var map = e.Name == "Set" ? state.Sets : e.Name == "Test" ? state.Tests : null;
+                if (map != null) map.Add((string)e.Attribute("Key"), Guid.Parse((string)e.Attribute("Guid")));
+            }
+            return state;
+        }
+        public void Write(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temp = path + ".tmp";
+            new XDocument(new XElement("Bindings", Sets.Select(k => new XElement("Set", new XAttribute("Key", k.Key), new XAttribute("Guid", k.Value))), Tests.Select(k => new XElement("Test", new XAttribute("Key", k.Key), new XAttribute("Guid", k.Value))))).Save(temp);
+            if (!File.Exists(path)) File.Move(temp, path);
+            else
+            {
+                // Windows indexing can briefly hold this small state file after a preceding Apply.
+                for (int attempt = 0; ; attempt++)
+                {
+                    try { File.Replace(temp, path, null); break; }
+                    catch (IOException) when (attempt < 4) { System.Threading.Thread.Sleep(75); }
+                }
+            }
+        }
+    }
+    public static class MatrixEngine
+    {
+        public static IEnumerable<ClashTest> Tests(GroupItem group)
+        {
+            foreach (SavedItem item in group.Children)
+                if (item is ClashTest test) yield return test;
+                else if (item is GroupItem child) foreach (var t in Tests(child)) yield return t;
+        }
+        public static IEnumerable<SelectionSet> Sets(GroupItem group)
+        {
+            foreach (SavedItem item in group.Children)
+                if (item is SelectionSet set) yield return set;
+                else if (item is GroupItem child) foreach (var s in Sets(child)) yield return s;
+        }
+        public static Search Search(MatrixSet definition)
+        {
+            var parsed = SearchPatterns.Parse(definition.Patterns); var search = new Search();
+            search.Selection.SelectAll(); search.Locations = SearchLocations.DescendantsAndSelf; search.PruneBelowMatch = true;
+            bool first = true;
+            foreach (string include in parsed.Includes)
+            {
+                var group = new List<SearchCondition> { Condition(definition.Property, include) };
+                group.AddRange(parsed.ExcludedLayers.Select(p => Condition("LAYER", p).Negate()));
+                if (first) { search.SearchConditions.AddRange(group); first = false; } else search.SearchConditions.AddGroup(group);
+            }
+            return search;
+        }
+        static SearchCondition Condition(string prop, string pattern)
+        {
+            string name = prop == "LAYER" ? "LcOaNodeLayer" : prop == "NAME" ? "LcOaSceneBaseUserName" : "LcOaNodeSourceFile";
+            return SearchCondition.HasPropertyByName("LcOaNode", name).DisplayStringContains(pattern).IgnoreStringValueCase();
+        }
+        static T One<T>(IEnumerable<T> values, string label) where T : class
+        {
+            var list = values.ToList(); if (list.Count > 1) throw new InvalidDataException("Ambiguous existing " + label + ". Rename the duplicate before applying the matrix."); return list.SingleOrDefault();
+        }
+        static SelectionSet FindSet(Document doc, MatrixSet s, MatrixBindings state)
+        {
+            if (state.Sets.TryGetValue(s.Key, out Guid guid) && doc.SelectionSets.ResolveGuid(guid) is SelectionSet bound) return bound;
+            var parent = SetFolder(doc, s.Folder, false);
+            var exact = parent == null ? null : One(parent.Children.OfType<SelectionSet>().Where(x => MatrixDefinition.Stem(x.DisplayName) == MatrixDefinition.Stem(s.Name)), "set " + s.Name);
+            if (exact != null) state.Sets[s.Key] = exact.Guid;
+            return exact;
+        }
+        static ClashTest FindTest(Document doc, MatrixTest t, MatrixBindings state)
+        {
+            var data = doc.GetClash().TestsData;
+            if (state.Tests.TryGetValue(t.Id, out Guid guid) && data.ResolveGuid(guid) is ClashTest bound) return bound;
+            var test = One(Tests(data.Value.TestsRoot).Where(x => MatrixDefinition.TestStem(x.DisplayName) == MatrixDefinition.TestStem(t.Name)), "test " + t.Name);
+            if (test != null) state.Tests[t.Id] = test.Guid;
+            return test;
+        }
+        static SelectionSourceCollection Sources(Document doc, IEnumerable<string> keys, MatrixBindings state)
+        {
+            var result = new SelectionSourceCollection();
+            foreach (string key in keys)
+            {
+                if (!state.Sets.TryGetValue(key, out Guid guid) || !(doc.SelectionSets.ResolveGuid(guid) is SelectionSet set)) return null;
+                result.Add(doc.SelectionSets.CreateSelectionSource(set));
+            }
+            return result;
+        }
+        static string FolderPath(Document doc, Guid guid)
+        {
+            string Walk(GroupItem group, string path)
+            {
+                foreach (SavedItem child in group.Children)
+                {
+                    if (child.Guid == guid) return path;
+                    if (child is GroupItem folder && !(child is SelectionSet)) { string hit = Walk(folder, path.Length == 0 ? child.DisplayName : path + "/" + child.DisplayName); if (hit != null) return hit; }
+                }
+                return null;
+            }
+            return Walk(doc.SelectionSets.RootItem, "");
+        }
+        static Tuple<GroupItem, int> SetLocation(Document doc, Guid guid)
+        {
+            Tuple<GroupItem, int> Walk(GroupItem parent)
+            {
+                for (int i = 0; i < parent.Children.Count; i++)
+                {
+                    var item = parent.Children[i]; if (item.Guid == guid) return Tuple.Create(parent, i);
+                    if (item is GroupItem folder && !(item is SelectionSet)) { var hit = Walk(folder); if (hit != null) return hit; }
+                }
+                return null;
+            }
+            return Walk(doc.SelectionSets.RootItem);
+        }
+        static GroupItem SetFolder(Document doc, string path, bool create)
+        {
+            GroupItem parent = doc.SelectionSets.RootItem;
+            foreach (string part in path.Split('/'))
+            {
+                if (part.Trim().Length == 0) throw new InvalidDataException("Empty search set folder segment: " + path);
+                var next = One(parent.Children.OfType<GroupItem>().Where(g => g.DisplayName == part), "search set folder " + path);
+                if (next == null)
+                {
+                    if (!create) return null;
+                    doc.SelectionSets.AddCopy(parent, new FolderItem { DisplayName = part }); next = (GroupItem)parent.Children[parent.Children.Count - 1];
+                }
+                parent = next;
+            }
+            return parent;
+        }
+        public static List<MatrixChange> Preview(Document doc, MatrixDefinition matrix, MatrixBindings state)
+        {
+            var tests = matrix.Generate(); var changes = new List<MatrixChange>();
+            // Bind every existing item first. Preview does not mutate the document or write bindings.
+            foreach (var s in matrix.Sets) FindSet(doc, s, state);
+            foreach (var t in tests) FindTest(doc, t, state);
+            var activeIds = new HashSet<string>(tests.Select(t => t.Id));
+            if (state.Tests.Where(k => activeIds.Contains(k.Key)).GroupBy(k => k.Value).Any(g => g.Count() > 1)) throw new InvalidDataException("Two matrix definitions refer to the same existing test. Keep stable keys and unique logical test names.");
+            foreach (var s in matrix.Sets)
+            {
+                var old = FindSet(doc, s, state);
+                if (old == null) changes.Add(new MatrixChange { Action = "Add", Kind = "Set", Key = s.Key, Name = s.Name, Detail = s.Patterns });
+                else if (!old.HasSearch || !old.Search.ValueEquals(Search(s)) || old.DisplayName != s.Name || FolderPath(doc, old.Guid) != s.Folder)
+                    changes.Add(new MatrixChange { Action = "Update", Kind = "Set", Key = s.Key, Name = s.Name, Detail = "Search / name / folder; existing GUID and results retained" });
+            }
+            foreach (var t in tests)
+            {
+                var old = FindTest(doc, t, state); var a = Sources(doc, t.SideA, state); var b = Sources(doc, t.SideB, state);
+                if (old == null) changes.Add(new MatrixChange { Action = "Add", Kind = "Test", Key = t.Id, Name = t.Name, Detail = (t.Clearance ? "Clearance " : "Hard ") + t.ValueMm + " mm; " + t.Note });
+                else if (Different(doc, old, t, a, b)) changes.Add(new MatrixChange { Action = "Update", Kind = "Test", Key = t.Id, Name = t.Name, Detail = "Settings only; results, comments, statuses and groups retained" });
+            }
+            var desiredTestIds = new HashSet<string>(tests.Select(t => t.Id)); var desiredSetKeys = new HashSet<string>(matrix.Sets.Select(s => s.Key));
+            foreach (var kv in state.Tests.Where(k => !desiredTestIds.Contains(k.Key))) if (doc.GetClash().TestsData.ResolveGuid(kv.Value) is ClashTest test) changes.Add(new MatrixChange { Action = "Keep orphan", Kind = "Test", Key = kv.Key, Name = test.DisplayName, Detail = "Removed or disabled in Excel; retained with its review history. It remains runnable in Clash Detective." });
+            foreach (var kv in state.Sets.Where(k => !desiredSetKeys.Contains(k.Key))) if (doc.SelectionSets.ResolveGuid(kv.Value) is SelectionSet set) changes.Add(new MatrixChange { Action = "Keep orphan", Kind = "Set", Key = kv.Key, Name = set.DisplayName, Detail = "No longer defined; retained" });
+            return changes;
+        }
+        static bool Different(Document doc, ClashTest old, MatrixTest wanted, SelectionSourceCollection a, SelectionSourceCollection b) => old.DisplayName != wanted.Name || old.TestType != (wanted.Clearance ? ClashTestType.Clearance : ClashTestType.Hard) || Math.Abs(old.Tolerance * UnitConversion.ScaleFactor(doc.Units, Units.Millimeters) - wanted.ValueMm) > .000001 || a == null || b == null || !old.SelectionA.Selection.HasSelectionSources || !old.SelectionB.Selection.HasSelectionSources || !old.SelectionA.Selection.SelectionSources.ValueEquals(a) || !old.SelectionB.Selection.SelectionSources.ValueEquals(b);
+
+        public static List<MatrixChange> Apply(Document doc, MatrixDefinition matrix, string project)
+        {
+            RequireProject(doc, project);
+            var state = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName));
+            var plan = Preview(doc, matrix, state); // fail preflight on ambiguous identities before any edits.
+            var desired = matrix.Generate();
+            if (plan.Any(c => c.Action == "Add" || c.Action == "Update"))
+            {
+                ProjectFiles.Backup(doc.FileName);
+                using (var transaction = doc.BeginTransaction("Update Clash Matrix"))
+                {
+                    foreach (var s in matrix.Sets)
+                    {
+                        var old = FindSet(doc, s, state);
+                        var change = plan.FirstOrDefault(c => c.Kind == "Set" && c.Key == s.Key && c.Action != "Keep orphan");
+                        if (change == null) continue;
+                        var copy = old == null ? new SelectionSet(Search(s)) : (SelectionSet)old.CreateCopy();
+                        if (old != null) copy.CopyFrom(Search(s)); copy.DisplayName = s.Name;
+                        if (old == null)
+                        {
+                            var folder = SetFolder(doc, s.Folder, true); doc.SelectionSets.AddCopy(folder, copy);
+                            state.Sets[s.Key] = folder.Children[folder.Children.Count - 1].Guid;
+                        }
+                        else
+                        {
+                            Guid guid = old.Guid; copy.Guid = guid;
+                            var location = SetLocation(doc, guid); doc.SelectionSets.ReplaceWithCopy(location.Item1, location.Item2, copy);
+                            if (FolderPath(doc, guid) != s.Folder)
+                            {
+                                var folder = SetFolder(doc, s.Folder, true); location = SetLocation(doc, guid);
+                                doc.SelectionSets.Move(location.Item1, location.Item2, folder, folder.Children.Count);
+                            }
+                            state.Sets[s.Key] = guid;
+                        }
+                    }
+                    foreach (var t in desired)
+                    {
+                        var old = FindTest(doc, t, state); var a = Sources(doc, t.SideA, state); var b = Sources(doc, t.SideB, state);
+                        if (a == null || b == null) throw new InvalidOperationException("A test selection could not be resolved: " + t.Name);
+                        if (old != null && !Different(doc, old, t, a, b)) continue;
+                        var copy = old == null ? new ClashTest { MergeComposites = true } : (ClashTest)old.CreateCopy();
+                        copy.DisplayName = t.Name; copy.TestType = t.Clearance ? ClashTestType.Clearance : ClashTestType.Hard;
+                        copy.Tolerance = t.ValueMm * UnitConversion.ScaleFactor(Units.Millimeters, doc.Units);
+                        copy.SelectionA.Selection.CopyFrom(a); copy.SelectionB.Selection.CopyFrom(b);
+                        var data = doc.GetClash().TestsData;
+                        if (old == null) { data.TestsAddCopy(copy); state.Tests[t.Id] = data.Tests[data.Tests.Count - 1].Guid; }
+                        else { Guid guid = old.Guid; data.TestsEditTestFromCopy(old, copy); state.Tests[t.Id] = guid; }
+                    }
+                    transaction.Commit();
+                }
+            }
+            state.Write(MatrixBindings.PathFor(project, doc.FileName));
+            return plan;
+        }
+        public static void RequireProject(Document doc, string project)
+        {
+            if (doc == null || doc.IsClear || !string.Equals(Path.GetExtension(doc.FileName), ".nwf", StringComparison.OrdinalIgnoreCase) || !File.Exists(doc.FileName)) throw new InvalidOperationException("Open and save a project NWF first.");
+            if (!ProjectFiles.Inside(doc.FileName, project)) throw new InvalidOperationException("The open NWF is outside the chosen clash project folder.");
+        }
+        public static List<string> Sync(Document doc, string project, IEnumerable<ModelCandidate> source)
+        {
+            RequireProject(doc, project); var rows = ModelSync.Validate(project, source);
+            if (rows.Count == 0) throw new InvalidOperationException("Check the inspected models to update first.");
+            string nwf = doc.FileName;
+            ProjectFiles.Backup(nwf);
+            if (!doc.TrySaveFile(nwf)) throw new IOException("The NWF could not be saved. Model files have not been changed.");
+            doc.Clear(); // Navisworks holds NWC/NWD file locks until the document closes.
+            List<string> done = null; Exception failure = null;
+            try { done = ModelSync.Apply(project, rows); } catch (Exception ex) { failure = ex; }
+            try { if (!doc.TryOpenFile(nwf)) throw new IOException("The saved NWF could not be reopened. Open it manually: " + nwf); }
+            catch (Exception ex) { failure = failure == null ? ex : new AggregateException("Sync stopped and reopening also failed.", failure, ex); }
+            string logFolder = Path.Combine(ProjectFiles.DataFolder(project), "Scan Reports"); Directory.CreateDirectory(logFolder);
+            string logPath = Path.Combine(logFolder, "Sync-" + ProjectFiles.Stamp() + ".txt");
+            var completed = done ?? (failure as ModelSyncFailure)?.Completed ?? (failure as AggregateException)?.InnerExceptions.OfType<ModelSyncFailure>().FirstOrDefault()?.Completed ?? new List<string>();
+            File.WriteAllLines(logPath, completed.Concat(failure == null ? new[] { "NWF reopened." } : new[] { "ERROR: " + failure }));
+            if (failure != null) throw new IOException(failure.Message + Environment.NewLine + "Sync report: " + logPath, failure);
+            var loaded = new HashSet<string>(doc.Models.Where(m => m.RootItem.Parent == null).Select(m => Path.GetFullPath(m.FileName)), StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows)
+            {
+                string path = ProjectFiles.SafeDestination(project, row.Destination);
+                if (!loaded.Contains(path) && !doc.TryAppendFile(path)) throw new IOException("Copied but could not append the new model: " + path);
+            }
+            return done;
+        }
+        public static List<MatrixRunRow> Run(Document doc, MatrixDefinition matrix, string project, MatrixRunOptions options, Action<int, int, string> progress = null, Func<bool> cancelled = null)
+        {
+            RequireProject(doc, project);
+            if ((!options.Hard && !options.Clearance) || options.Priorities.Length == 0 || options.Networks.Count == 0) throw new InvalidDataException("Choose networks, a test type and at least one priority.");
+            var state = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName)); var definitions = matrix.Generate();
+            var jobs = new List<Tuple<Guid, MatrixTest>>();
+            // Only active matrix definitions: removed/disabled orphans are kept but never silently included in a run.
+            foreach (var def in definitions)
+            {
+                var t = FindTest(doc, def, state);
+                if (t != null && options.Matches(t.DisplayName, t.TestType == ClashTestType.Clearance)) jobs.Add(Tuple.Create(t.Guid, def));
+            }
+            if (jobs.Count == 0) throw new InvalidOperationException("No matching tests. Preview / Apply the matrix first, or change the filters.");
+            var pending = Preview(doc, matrix, state).Where(c => c.Action == "Add" || c.Action == "Update").ToList();
+            if (pending.Count > 0) throw new InvalidOperationException("The workbook and NWF differ. Preview / Apply matrix changes before running.");
+            var rows = new List<MatrixRunRow>(); var data = doc.GetClash().TestsData;
+            foreach (var job in jobs)
+            {
+                if (cancelled?.Invoke() == true) break;
+                progress?.Invoke(rows.Count, jobs.Count, job.Item2.Name);
+                var row = new MatrixRunRow { TestId = job.Item2.Id, Test = job.Item2.Name, Network = job.Item2.Network, Type = job.Item2.Clearance ? "Clearance" : "Hard", ToleranceMm = job.Item2.ValueMm };
+                var watch = Stopwatch.StartNew();
+                try
+                {
+                    var test = data.ResolveGuid(job.Item1) as ClashTest ?? throw new InvalidOperationException("Test GUID no longer resolves.");
+                    if (test.SelectionA.Selection.GetSelectedItems(doc).Count == 0 || test.SelectionB.Selection.GetSelectedItems(doc).Count == 0) throw new InvalidOperationException("Empty selection side; run Health check.");
+                    data.TestsRunTest(test);
+                    test = data.ResolveGuid(job.Item1) as ClashTest ?? throw new InvalidOperationException("Test GUID did not resolve after running.");
+                    var present = new List<string>();
+                    foreach (var r in Results(test))
+                    {
+                        row.Total++;
+                        switch (r.Status) { case ClashResultStatus.New: row.New++; break; case ClashResultStatus.Active: row.Active++; break; case ClashResultStatus.Reviewed: row.Reviewed++; break; case ClashResultStatus.Approved: row.Approved++; break; case ClashResultStatus.Resolved: row.Resolved++; break; }
+                        if (r.Status != ClashResultStatus.Resolved) present.Add(r.Guid.ToString("D"));
+                    }
+                    row.PresentResultIds = string.Join(";", present);
+                }
+                catch (Exception ex) { row.Error = ex.Message; }
+                row.Seconds = watch.Elapsed.TotalSeconds; rows.Add(row);
+            }
+            progress?.Invoke(rows.Count, jobs.Count, rows.Count == jobs.Count ? "Finished" : "Cancelled between tests");
+            return rows;
+        }
+        public static IEnumerable<ClashResult> Results(GroupItem group)
+        {
+            foreach (SavedItem item in group.Children)
+                if (item is ClashResult r) yield return r;
+                else if (item is GroupItem g) foreach (var child in Results(g)) yield return child;
+        }
+        public static List<ModelProfile> Profile(Document doc)
+        {
+            var profiles = new List<ModelProfile>();
+            foreach (Model model in doc.Models)
+            {
+                if (model.RootItem.Parent != null) continue;
+                var p = new ModelProfile { Path = model.FileName }; var sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var layers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in model.RootItem.DescendantsAndSelf)
+                {
+                    if (!item.HasGeometry) continue; p.Geometry++;
+                    var source = item.PropertyCategories.FindPropertyByName("LcOaNode", "LcOaNodeSourceFile");
+                    var layer = item.PropertyCategories.FindPropertyByName("LcOaNode", "LcOaNodeLayer");
+                    if (source != null) sources.Add(source.Value.ToDisplayString()); if (layer != null) layers.Add(layer.Value.ToDisplayString());
+                }
+                p.Sources = sources.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(); p.Layers = layers.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(); profiles.Add(p);
+            }
+            return profiles;
+        }
+        public static List<MatrixIssue> Health(Document doc, MatrixDefinition matrix, string project, ScanResult scan = null)
+        {
+            var issues = new List<MatrixIssue>(); var state = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName));
+            foreach (var s in matrix.Sets)
+            {
+                var set = FindSet(doc, s, state);
+                if (set == null) issues.Add(new MatrixIssue { Severity = "Error", Item = s.Name, Message = "Missing search set. Preview / Apply the matrix." });
+                else if (set.GetSelectedItems(doc).Count == 0) issues.Add(new MatrixIssue { Severity = "Warning", Item = s.Name, Message = "Search set is empty" });
+            }
+            foreach (var test in Tests(doc.GetClash().TestsData.Value.TestsRoot))
+                if (test.SelectionA.Selection.GetSelectedItems(doc).Count == 0 || test.SelectionB.Selection.GetSelectedItems(doc).Count == 0) issues.Add(new MatrixIssue { Severity = "Error", Item = test.DisplayName, Message = "Test has an empty side; zero clashes would not establish that it is clear." });
+            foreach (var entry in RegisterEntry.Read(project))
+            {
+                string path = ProjectFiles.SafeDestination(project, entry.RelativePath);
+                if (!File.Exists(path)) issues.Add(new MatrixIssue { Severity = "Error", Item = entry.File, Message = "Registered model file is missing" });
+                if (scan != null && File.Exists(path))
+                {
+                    var drawings = scan.Drawings.Where(d => ModelScanner.Key(d) == entry.DocumentKey).ToList();
+                    if (drawings.Any(d => File.GetLastWriteTimeUtc(d) > File.GetLastWriteTimeUtc(path))) issues.Add(new MatrixIssue { Severity = "Warning", Item = entry.File, Message = "Re-export needed: a source DWG is newer than the model in this project." });
+                }
+            }
+            // Coverage is computed from actual search roots, including their descendants, not model filenames.
+            var selected = new HashSet<ModelItem>();
+            foreach (var s in matrix.Sets) foreach (var item in Search(s).FindAll(doc, false)) selected.Add(item);
+            var profile = Profile(doc);
+            foreach (Model model in doc.Models)
+            {
+                if (model.RootItem.Parent != null) continue;
+                bool covered = false;
+                foreach (var geometry in model.RootItem.DescendantsAndSelf.Where(i => i.HasGeometry))
+                {
+                    for (var item = geometry; item != null; item = item.Parent) if (selected.Contains(item)) { covered = true; break; }
+                    if (covered) break;
+                }
+                if (!covered) issues.Add(new MatrixIssue { Severity = "Warning", Item = model.FileName, Message = "Loaded model is not represented in any matrix set" });
+            }
+            foreach (var g in profile.SelectMany(p => p.Sources.Select(s => new { Source = s, p.Path })).GroupBy(x => x.Source, StringComparer.OrdinalIgnoreCase).Where(g => g.Select(x => x.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1))
+                issues.Add(new MatrixIssue { Severity = "Warning", Item = g.Key, Message = "Internal source appears in multiple loaded files (possible overlap): " + string.Join("; ", g.Select(x => x.Path).Distinct(StringComparer.OrdinalIgnoreCase)) });
+            foreach (var g in profile.Where(p => File.Exists(p.Path)).GroupBy(p => ProjectFiles.Hash(p.Path)).Where(g => g.Count() > 1)) issues.Add(new MatrixIssue { Severity = "Warning", Item = Path.GetFileName(g.First().Path), Message = "Duplicate file content: " + string.Join("; ", g.Select(p => p.Path)) });
+            if (matrix.Targets.Any(t => t.ClearanceStatus == "Provisional") || matrix.PowerTelecomStatus == "Provisional") issues.Add(new MatrixIssue { Severity = "Note", Item = "Clearance rules", Message = "Provisional clearances are in use. Confirm against the approved project separation table." });
+            if (scan != null) issues.AddRange(scan.Issues.Select(i => new MatrixIssue { Severity = "Warning", Item = "Source scan", Message = i }));
+            return issues;
+        }
+    }
+}

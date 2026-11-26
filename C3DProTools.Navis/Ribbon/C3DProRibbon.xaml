@@ -8,6 +8,7 @@
   <RibbonTab Id="ID_C3DPro_Tab" KeyTip="C">
     <RibbonPanel x:Uid="C3DPro_Panel_Clashes">
       <RibbonPanelSource x:Uid="C3DPro_PanelSource_Clashes" Title="Clashes">
+        <local:NWRibbonButton x:Uid="C3DPro_ClashMatrix" Id="ID_C3DPro_ClashMatrix" Size="Large" ShowText="True" Orientation="Vertical" />
         <local:NWRibbonButton x:Uid="C3DPro_ClashGrouper" Id="ID_C3DPro_ClashGrouper" Size="Large" ShowText="True" Orientation="Vertical" />
       </RibbonPanelSource>
     </RibbonPanel>

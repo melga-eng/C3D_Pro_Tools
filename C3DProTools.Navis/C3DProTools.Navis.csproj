@@ -30,10 +30,19 @@
 		<None Include="Ribbon\*.png" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
 	</ItemGroup>
 	<ItemGroup>
+		<EmbeddedResource Include="ClashMatrix\Templates\KSIA-Central.tsv" LogicalName="ClashMatrix.KSIA-Central.tsv" />
+		<ProjectReference Include="..\ClashMatrix.Automation\ClashMatrix.Automation.csproj" ReferenceOutputAssembly="false" />
+		<Reference Include="System.IO.Compression" />
+		<Reference Include="System.IO.Compression.FileSystem" />
+		<Reference Include="System.Xml.Linq" />
 		<Reference Include="System.Runtime.Serialization" />
 		<Reference Include="Autodesk.Navisworks.Api"><HintPath>$(NavisDir)Autodesk.Navisworks.Api.dll</HintPath><Private>False</Private></Reference>
 		<Reference Include="Autodesk.Navisworks.Clash"><HintPath>$(NavisDir)Autodesk.Navisworks.Clash.dll</HintPath><Private>False</Private></Reference>
 		<Reference Include="Autodesk.Navisworks.ComApi"><HintPath>$(NavisDir)Autodesk.Navisworks.ComApi.dll</HintPath><Private>False</Private></Reference>
 		<Reference Include="Autodesk.Navisworks.Interop.ComApi"><HintPath>$(NavisDir)Autodesk.Navisworks.Interop.ComApi.dll</HintPath><Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes></Reference>
 	</ItemGroup>
+	<Target Name="CopyClashMatrixHost" AfterTargets="Build">
+		<ItemGroup><ClashMatrixHost Include="..\ClashMatrix.Automation\bin\$(Configuration)\net48\ClashMatrix.Automation.exe;..\ClashMatrix.Automation\bin\$(Configuration)\net48\ClashMatrix.Automation.exe.config;..\ClashMatrix.Automation\bin\$(Configuration)\net48\Autodesk.Navisworks.Automation.dll" /></ItemGroup>
+		<Copy SourceFiles="@(ClashMatrixHost)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+	</Target>
 </Project>

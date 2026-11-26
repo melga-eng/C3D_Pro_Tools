@@ -49,6 +49,12 @@ Ribbon button â†’ Command â†’ Form (settings) â†’ Operation â†
 | Repair pipes (`RepairNetworkPipes`) | Rebuild pipes that dropped out of their network | Runs in `C3DPRONET Repair`; a rebuild that loses a connection is undone, labelled pipes skipped. 0 orphans in the test drawings, so the write path is not drawing-tested | `NetworkRepair.cs`, `NetworkChecks.cs` |
 | Advanced Network Tools (`AdvancedNetworkTools`) | Old entry point; its features moved to Network Editor | To remove from the ribbon | `NetworkToolsCommands.cs` |
 
+## Navisworks: clash matrix
+
+| Tool | What it does | State | Main code |
+|---|---|---|---|
+| Clash Matrix (Navisworks, C3D Pro tab, requested 2026-11-26) | Editable Excel rules; baseline 32 search sets / 162 tests. Preview and update existing definitions, preserving reviewed results/comments/groups; retain removed tests as orphans. Scan source models by document number/date/hash; inspect internal DWGs/layers; match renamed exports to existing fixed model slots. Save/close NWF, archive and copy checked updates, reopen; append new split models. Health, run by network/type/priority, CSV history and Excel reports. 300 mm clearances remain provisional | **Dev built; not installed or tried by the user.** 1,209 unit tests pass. Background checks on copies of KSIA-Central Dry Networks-Clash Matrix: ICT 27, MV hard/A 5; one-test tolerance edit and search-set/target rename preserve review data; save/reopen and close/Sync/reopen preserve reviewed status/comment; missing definitions added, orphans retained and excluded from runs. Window rendered at 1220/980 widths. Actual source scan: 119 candidates, stale NAVAIDS, misnamed fire export, ICT renumber and MV split suggested. Actual mouse/keyboard use, installed ribbon and higher DPI not checked. See `docs/CLASH_MATRIX.md` | `C3DProTools.Navis/ClashMatrix/`, `ClashMatrix.Automation/`, `tools/clash-matrix-test.ps1`, `tests/drawing/ClashMatrix/` |
+
 ## Coordinate: cover, clearances, profiles
 
 | Tool (command) | What it does | State | Main code |
