@@ -141,7 +141,8 @@ namespace C3DProTools.Features.PropertySets
             _rules.SelectionMode = DataGridViewSelectionMode.CellSelect;
             _rules.CellValidating += ValidateRuleCell;
             _rules.CellEndEdit += (s, e) => _rules.Rows[e.RowIndex].ErrorText = "";
-            _rules.CellValueChanged += (s, e) => { if (!_filling && e.RowIndex >= 0) TakeRuleCell(e.RowIndex, e.ColumnIndex); };
+            // After the grid has finished the edit: taking the rule may read the window again (Sheet Manager crash, 2026-11-26).
+            _rules.CellValueChanged += (s, e) => { if (!_filling && e.RowIndex >= 0) { int r = e.RowIndex, c = e.ColumnIndex; BeginInvoke((Action)(() => TakeRuleCell(r, c))); } };
             _rules.CellToolTipTextNeeded += (s, e) =>
             {
                 if (e.RowIndex < 0 || !(_rules.Rows[e.RowIndex].Tag is PsetRule r)) return;

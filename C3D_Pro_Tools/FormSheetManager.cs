@@ -346,7 +346,9 @@ namespace C3DProTools
             foreach ((string name, string head, int w, bool edit) in new[] { ("tab", "#", 5, false), ("group", "Group", 14, true), ("layout", "Layout (drawing number)", 46, true), ("tile", "Tile", 8, true), ("part", "Part", 6, true),
                          ("title", "Sheet title", 22, false), ("rev", "Rev", 6, false), ("stage", "Stage", 16, false), ("scale", "Scale", 9, false), ("setup", "Page setup", 12, false), ("issues", "Issues", 22, false) })
                 _gridSheets.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = head, FillWeight = w, ReadOnly = !edit, SortMode = DataGridViewColumnSortMode.NotSortable });
-            _gridSheets.CellEndEdit += (s, e) => SheetCellEdited(e.RowIndex, e.ColumnIndex);
+            // Run after the grid has finished the click that ended the edit: a rename or tile change rebuilds the table, and
+            // doing that inside the click crashes the grid ("reentrant call to SetCurrentCellAddressCore", your report 2026-11-26).
+            _gridSheets.CellEndEdit += (s, e) => { int r = e.RowIndex, c = e.ColumnIndex; BeginInvoke((Action)(() => SheetCellEdited(r, c))); };
             // Double-click a read-only cell to open the sheet (the editable ones start editing).
             _gridSheets.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _gridSheets.Columns[e.ColumnIndex].ReadOnly) GoTo(_gridSheets.Rows[e.RowIndex].Tag as SheetRecord); };
             TrackSelection(_gridSheets);
