@@ -72,6 +72,8 @@ namespace C3DProTools.ProfileTool
         public string SplitName { get; set; } = "{AlignmentName} (Part-{n})";
         /// <summary>Space (drawing units) between the long view and the parts, and between parts.</summary>
         public double SplitGap { get; set; } = 30;
+        /// <summary>The split gap is from one view's insertion point to the next one's (false: edge to edge, bands and title included).</summary>
+        public bool SplitGapFromInsertion { get; set; }
         /// <summary>A last part shorter than this (m) is joined to the one before it.</summary>
         public double SplitMinLast { get; set; } = 100;
         /// <summary>Both set (to &gt; from): Split makes only one part, over these stations, and keeps the long view.</summary>
@@ -241,7 +243,7 @@ namespace C3DProTools.ProfileTool
             ProfileRoleRules rules = s.RoleRules() ?? ProfileViewToolsSettings.Load().Rules ?? new ProfileRoleRules();
             var o = new SplitOptions
             {
-                Length = range ? 1 : s.SplitLength, Round = 0, Overlap = 0, MinLast = range ? 0 : Math.Max(0, s.SplitMinLast), Below = true, Gap = Math.Max(0, s.SplitGap),
+                Length = range ? 1 : s.SplitLength, Round = 0, Overlap = 0, MinLast = range ? 0 : Math.Max(0, s.SplitMinLast), Below = true, Gap = Math.Max(0, s.SplitGap), GapFromInsertion = s.SplitGapFromInsertion,
                 NamePattern = s.SplitName, TrimParts = true, CopyLabels = true, FitElevation = true, DatumIncrement = 1.0, Margin = 1.0,
                 Rules = rules, OnlyRange = range, From = s.SplitFrom, To = s.SplitTo,
             };

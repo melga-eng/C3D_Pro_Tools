@@ -49,6 +49,7 @@ namespace C3DProTools.Features.Shared
         private readonly ComboBox _existing = ToolUi.Combo(), _proposed = ToolUi.Combo();
         private readonly TextBox _proposedProfile = StyleUi.Box(), _matchTemplate = StyleUi.Box();
         private readonly TextBox _splitLength = ToolUi.Number(450), _splitGap = ToolUi.Number(30);
+        private readonly ComboBox _splitGapFrom = new ComboBox { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
         // Networks
         private readonly ComboBox _rimSurface = ToolUi.Combo(), _fitFace = ToolUi.Combo();
         private readonly TextBox _coverMax = ToolUi.Number(6), _maxSlope = ToolUi.Number(7), _clearance = ToolUi.Number(0.3);
@@ -173,6 +174,7 @@ namespace C3DProTools.Features.Shared
             _pv.MatchTemplate = _matchTemplate.Text.Trim();
             _pv.SplitLength = Num(_splitLength, _pv.SplitLength);
             _pv.SplitGap = Num(_splitGap, _pv.SplitGap);
+            _pv.SplitGapFromInsertion = _splitGapFrom.SelectedIndex == 1;
             _net.Surface = Pick(_rimSurface);
             _net.FitFace = _fitFace.SelectedItem as string ?? _net.FitFace;
             _net.CoverMax = Num(_coverMax, _net.CoverMax);
@@ -367,6 +369,9 @@ namespace C3DProTools.Features.Shared
             _matchTemplate.Width = 260;
             _splitLength.Text = ToolUi.Format(_pv.SplitLength);
             _splitGap.Text = ToolUi.Format(_pv.SplitGap);
+            _splitGapFrom.Items.Clear();
+            _splitGapFrom.Items.AddRange(new[] { "edge to edge", "insertion to insertion" });
+            _splitGapFrom.SelectedIndex = _pv.SplitGapFromInsertion ? 1 : 0;
             ToolUi.Field(set, "Existing surface", _existing);
             ToolUi.Field(set, "Proposed surface", _proposed);
             if (_surfaceNotes.Count > 0) ToolUi.Wide(set, new Label { AutoSize = true, ForeColor = StyleUi.Danger, Text = "Surfaces: " + string.Join(" ", _surfaceNotes), Margin = new Padding(3, 2, 3, 6) });
@@ -377,7 +382,7 @@ namespace C3DProTools.Features.Shared
             ToolUi.Wide(set, ToolUi.Note("Pavement labels sit on the alignment's proposed profile; without one, on the proposed surface."));
             ToolUi.Field(set, "Match: template view", _matchTemplate);
             ToolUi.Field(set, "Split views longer than", ToolUi.WithUnit(_splitLength, "m"));
-            ToolUi.Field(set, "Gap between split parts", ToolUi.WithUnit(_splitGap, "m"));
+            ToolUi.Field(set, "Gap between split parts", ToolUi.Inline(ToolUi.WithUnit(_splitGap, "m"), _splitGapFrom));
             ToolUi.Add(stack, set);
             return host;
         }

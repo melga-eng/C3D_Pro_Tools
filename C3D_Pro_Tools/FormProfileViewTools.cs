@@ -70,6 +70,8 @@ namespace C3DProTools
 
         // Split
         private readonly ComboBox _cbSplitView = ToolUi.Combo(420);
+        // How the split gap is measured: edge to edge (bands and title included) or insertion point to insertion point.
+        private readonly ComboBox _cbGapFrom = new ComboBox { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly RadioButton _rbEvery = new RadioButton { Text = "Every", AutoSize = true }, _rbFitSheet = new RadioButton { Text = "What fits the viewport of the sheet", AutoSize = true };
         private readonly RadioButton _rbRange = new RadioButton { Text = "Only one part, from station", AutoSize = true };
         private readonly TextBox _txtFrom = new TextBox { Width = 80 }, _txtTo = new TextBox { Width = 80 };
@@ -275,7 +277,10 @@ namespace C3DProTools
             ToolUi.Add(stack, len);
 
             TableLayoutPanel place = ToolUi.Card("Parts");
-            ToolUi.Wide(place, ToolUi.Inline(_rbBelow, _rbRight, Muted("gap"), _txtGap, Muted("m")));
+            _cbGapFrom.Items.AddRange(new[] { "edge to edge", "insertion to insertion" });
+            ToolUi.Wide(place, ToolUi.Inline(_rbBelow, _rbRight, Muted("gap"), _txtGap, Muted("m"), _cbGapFrom));
+            _tips.SetToolTip(_cbGapFrom, "Edge to edge: from one view's outline (bands and title included) to the next one's. " +
+                                         "Insertion to insertion: from one view's insertion point (the grid's lower-left corner) to the next one's.");
             ToolUi.Field(place, "Names", ToolUi.Inline(_txtName, Muted("{view} {n} {from} {to} {AlignmentName} {SheetNo}, first {SheetNo}"), _txtSheetNo));
             _tips.SetToolTip(_txtName, "Tokens: {view} or {ViewName}, {n} or {PartIndex}, {from} or {StartSta}, {to} or {EndSta}, {AlignmentName}, {SheetNo}. " +
                                        "Add a format after a colon, e.g. PROFILE SHEET {SheetNo:000} - PART - {PartIndex}. Stations follow the alignment's station equations.");
@@ -426,6 +431,7 @@ namespace C3DProTools
             _rbBelow.Checked = _s.SplitBelow;
             _rbRight.Checked = !_s.SplitBelow;
             _txtGap.Text = ToolUi.Format(_s.SplitGap);
+            _cbGapFrom.SelectedIndex = _s.SplitGapFromInsertion ? 1 : 0;
             _txtName.Text = _s.SplitName;
             _chkTrim.Checked = _s.SplitTrimParts;
             _chkSplitLabels.Checked = _s.SplitLabels;
@@ -468,6 +474,7 @@ namespace C3DProTools
             if (ToolUi.TryNumber(_txtMinLast, out double ml) && ml >= 0) _s.SplitMinLast = ml;
             _s.SplitBelow = _rbBelow.Checked;
             if (ToolUi.TryNumber(_txtGap, out double gap) && gap >= 0) _s.SplitGap = gap;
+            _s.SplitGapFromInsertion = _cbGapFrom.SelectedIndex == 1;
             _s.SplitName = _txtName.Text;
             _s.SplitTrimParts = _chkTrim.Checked;
             _s.SplitLabels = _chkSplitLabels.Checked;
@@ -1050,6 +1057,7 @@ namespace C3DProTools
                 FirstSheetName = _txtFirstSheet.Text.Trim(), NumberPartTitle = _chkPartTitle.Checked, DatumIncrement = Datum(),
                 ZoneLayers = _chkSplitZones.Checked ? _txtZoneLayers.Text.Trim() : "", ZoneLabel = ZoneLabel() };
             o.FirstSheetNo = int.TryParse(_txtSheetNo.Text, out int firstNo) ? firstNo : 1;
+            o.GapFromInsertion = _cbGapFrom.SelectedIndex == 1;
             o.OnlyRange = _rbRange.Checked;
             if (o.OnlyRange)
             {

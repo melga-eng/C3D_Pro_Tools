@@ -65,5 +65,38 @@ namespace C3DProTools.Tests
             Assert.Equal(60, ranges[1].s0, 3);
             Assert.Equal(80, ranges[1].s1, 9);
         }
+    
+        // A view whose grid runs from y 0 to 20 (bands 15 below, title 5 above), parts 20 high, gap 30.
+        [Fact]
+        public void Split_gap_edge_to_edge_keeps_the_old_placement()
+        {
+            double[] y = ProfileViewMath.SplitOrigins(true, false, 30, 0, -15, 5, 15, new double[] { 20, 20 }, out int over);
+            Assert.Equal(new[] { -70.0, -140.0 }, y);   // each top edge 30 below the bottom edge before it: -45 under -15, -115 under -85
+            Assert.Equal(0, over);
+        }
+
+        [Fact]
+        public void Split_gap_from_insertion_to_insertion()
+        {
+            double[] y = ProfileViewMath.SplitOrigins(true, true, 60, 0, -15, 5, 15, new double[] { 20, 20 }, out int over);
+            Assert.Equal(new[] { -60.0, -120.0 }, y);
+            Assert.Equal(0, over);
+        }
+
+        [Fact]
+        public void An_insertion_gap_smaller_than_a_view_is_counted_as_overlapping()
+        {
+            // 20 high + 5 title + 15 bands = 40 per view: a 30 m step overlaps every part.
+            ProfileViewMath.SplitOrigins(true, true, 30, 0, -15, 5, 15, new double[] { 20, 20 }, out int over);
+            Assert.Equal(2, over);
+        }
+
+        [Fact]
+        public void Split_in_a_row_from_insertion_and_edge()
+        {
+            // Grid 0..100 wide, 8 left of it, 4 right; parts 50 wide.
+            Assert.Equal(new[] { 120.0, 240.0 }, ProfileViewMath.SplitOrigins(false, true, 120, 0, 104, 8, 4, new double[] { 50, 50 }, out _));
+            Assert.Equal(new[] { 142.0, 234.0 }, ProfileViewMath.SplitOrigins(false, false, 30, 0, 104, 8, 4, new double[] { 50, 50 }, out _));
+        }
     }
 }
