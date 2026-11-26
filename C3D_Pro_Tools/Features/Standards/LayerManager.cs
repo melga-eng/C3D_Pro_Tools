@@ -36,15 +36,15 @@ namespace C3DProTools.Features.Standards
             Document doc = AcApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
             var kw = new PromptKeywordOptions("\nLayers") { AllowNone = true };
-            foreach (string k in new[] { "Report", "Purge", "Merge", "Weights", "Names" }) kw.Keywords.Add(k);
+            foreach (string k in new[] { "Report", "Purge", "Merge", "Weights", "Names", "Parts" }) kw.Keywords.Add(k);
             kw.Keywords.Default = "Report";
             PromptResult kr = doc.Editor.GetKeywords(kw);
             if (kr.Status != PromptStatus.OK && kr.Status != PromptStatus.None) return;
             string mode = string.IsNullOrEmpty(kr.StringResult) ? "Report" : kr.StringResult;
             string arg = "";
-            if (mode == "Merge")
+            if (mode == "Merge" || mode == "Parts")
             {
-                PromptResult ar = doc.Editor.GetString(new PromptStringOptions("\nMerge (layer,layer=>target): ") { AllowSpaces = true });
+                PromptResult ar = doc.Editor.GetString(new PromptStringOptions(mode == "Parts" ? "\nParts (search|role|code|presentation|find|replace): " : "\nMerge (layer,layer=>target): ") { AllowSpaces = true });
                 if (ar.Status != PromptStatus.OK) return;
                 arg = ar.StringResult.Trim();
             }
@@ -59,6 +59,17 @@ namespace C3DProTools.Features.Standards
                     string[] parts = arg.Split(new[] { "=>" }, StringSplitOptions.None);
                     if (parts.Length != 2) throw new InvalidOperationException($"\"{arg}\" is not layer,layer=>target");
                     log.AppendLine(Merge(doc, facts, parts[0].Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList(), parts[1].Trim()));
+                }
+                else if (mode == "Parts")
+                {
+                    // Rename parts of the names the search finds (Layer Manager's Rename parts, for drawing tests).
+                    string[] a = (arg + "|||||").Split('|');
+                    var names = facts.Where(f => !f.IsXref && LayerNames.Matches(f.Name, a[0])).Select(f => f.Name).ToList();
+                    var plan = LayerNames.PlanRenames(names, facts.Select(f => f.Name), x => LayerNames.RenamePart(x, a[1], a[2], a[3], a[4], a[5]));
+                    foreach (var p in plan.Where(p => p.refused != null)) log.AppendLine($"  refused: {p.from} -> {p.to} ({p.refused})");
+                    var go = plan.Where(p => p.refused == null).Select(p => (p.from, p.to)).ToList();
+                    log.AppendLine(go.Count == 0 ? "Parts: nothing to rename." : RenameMany(doc, go));
+                    foreach (var p in go.Take(10)) log.AppendLine($"  {p.from} -> {p.to}");
                 }
                 else if (mode == "Names")
                 {
@@ -207,6 +218,34 @@ namespace C3DProTools.Features.Standards
                 done = $"Renamed {from} to {to}.";
             });
             return done;
+        }
+
+        /// <summary>
+        /// Renames many layers in one step (one UNDO; all or nothing): first to temporary names, then to the new ones, so a
+        /// layer may take a name another one in the list gives up.
+        /// </summary>
+        internal static string RenameMany(Document doc, IList<(string from, string to)> renames)
+        {
+            int done = 0;
+            Change(doc, (tr, db) =>
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                var moving = new HashSet<string>(renames.Select(r => r.from), StringComparer.OrdinalIgnoreCase);
+                var steps = new List<(LayerTableRecord l, string to)>();
+                foreach ((string from, string to) in renames)
+                {
+                    if (!lt.Has(from)) throw new InvalidOperationException($"{from} is no longer in the drawing");
+                    SymbolUtilityServices.ValidateSymbolName(to, false);
+                    if (lt.Has(to) && !moving.Contains(to)) throw new InvalidOperationException($"{to} already exists: use Merge");
+                    var l = (LayerTableRecord)tr.GetObject(lt[from], OpenMode.ForWrite);
+                    if (l.IsDependent || from == "0" || from.Equals("Defpoints", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException($"{from} cannot be renamed");
+                    steps.Add((l, to));
+                }
+                int n = 0;
+                foreach ((LayerTableRecord l, string _) in steps) l.Name = $"C3DPRO_TMP_{n++}_{Guid.NewGuid():N}".Substring(0, 40);
+                foreach ((LayerTableRecord l, string to) in steps) { l.Name = to; done++; }
+            });
+            return $"Renamed {done} layer(s).";
         }
 
         /// <summary>Sets a property on each of the layers (xref layers are the other drawing's and are left).</summary>

@@ -302,10 +302,8 @@ namespace C3DProTools.Features.Standards
             }
             // Everything in the drawing that has a name (your rule, 2026-11-25: "not just layers, everything"); layers have their own
             // rule (XREF_[layer], Layer names window).
-            Table(db.BlockTableId, "block");
-            Table(db.TextStyleTableId, "text style");
-            Table(db.DimStyleTableId, "dimension style");
-            Table(db.LinetypeTableId, "linetype");
+            // Blocks, text styles, dimension styles and linetypes: renamed and merged by NameMerge (below), so no copy is left
+            // for you to merge by hand (your request 2026-11-26).
             Table(db.ViewTableId, "named view");
             Table(db.UcsTableId, "UCS");
             Dictionary(db.MLeaderStyleDictionaryId, "multileader style");
@@ -314,13 +312,24 @@ namespace C3DProTools.Features.Standards
             Dictionary(db.VisualStyleDictionaryId, "visual style");
             Dictionary(db.MaterialDictionaryId, "material");
             Dictionary(db.GroupDictionaryId, "group");
-            // Blocks named only after a drawing (an xref inserted as a block): no name is left to keep, so you name them.
-            var drawingNamed = new List<string>();
-            foreach (ObjectId id in (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead))
-                if (tr.GetObject(id, OpenMode.ForRead) is BlockTableRecord b && !b.IsLayout && !b.IsFromExternalReference && !b.IsDependent && !b.IsAnonymous && NamePrefix.IsDrawingName(b.Name))
-                    drawingNamed.Add(b.Name);
-            if (drawingNamed.Count > 0)
-                found.Add(new StandardFinding { Area = "Names", Rule = "KSIA_ prefix", Text = $"{drawingNamed.Count} blocks are named after a drawing (an xref inserted as a block): give each a KSIA_ name by hand.", Items = drawingNamed });
+            // Blocks, text styles, linetypes, dimension styles: KSIA_ names, identical copies merged, different ones numbered,
+            // blocks named only after a drawing as KSIA_XREF_<number> (2026-11-26).
+            List<NameDecision> plan = NameMergeRules.Plan(NameMerge.Read(tr, db));
+            if (plan.Count > 0)
+            {
+                int merges = plan.Count(p => p.Action == NameAction.Merge), renameCount = plan.Count(p => p.Action == NameAction.Rename);
+                found.Add(new StandardFinding
+                {
+                    Area = "Names", Rule = "KSIA_ prefix",
+                    Text = $"{renameCount} blocks and styles to KSIA_ names ({string.Join(", ", plan.GroupBy(p => p.Item.Kind).Select(g => $"{g.Count()} {g.Key}{(g.Count() == 1 ? "" : "s")}"))})" +
+                           (merges > 0 ? $", {merges} identical copies to merge into one" : "") + ".",
+                    Items = plan.OrderBy(p => p.Group).Select(p => p.Action == NameAction.Merge
+                        ? $"{p.Item.Kind} {p.Item.Name} -> merge into {p.Into.Name} ({p.Why}; {p.Item.Where})"
+                        : $"{p.Item.Kind} {p.Item.Name} -> {p.To} ({p.Why}; {p.Item.Where})").ToList(),
+                    FixText = "rename them and merge the identical copies",
+                    Fix = (t, d, log) => log.Append(NameMerge.Apply(t, d, plan)),
+                });
+            }
             // AutoCAD's own internal copies (A$C…) keep their names; two names that would both become the same KSIA_ name are
             // listed for you, not renamed (drawing test 462124: several bound "…$0$block 2").
             renames.RemoveAll(r => r.to.StartsWith(NamePrefix.Ksia + "A$C", StringComparison.OrdinalIgnoreCase));
