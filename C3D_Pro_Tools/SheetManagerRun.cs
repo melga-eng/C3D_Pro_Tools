@@ -31,7 +31,7 @@ namespace C3DProTools
             if (doc == null) return;
             Editor ed = doc.Editor;
             var kw = new PromptKeywordOptions("\nSheets") { AllowNone = true };
-            kw.Keywords.Add("Report"); kw.Keywords.Add("Rename"); kw.Keywords.Add("Copy"); kw.Keywords.Add("Group");
+            kw.Keywords.Add("Report"); kw.Keywords.Add("Rename"); kw.Keywords.Add("Copy"); kw.Keywords.Add("Group"); kw.Keywords.Add("Fix");
             kw.Keywords.Default = "Report";
             PromptResult kr = ed.GetKeywords(kw);
             if (kr.Status != PromptStatus.OK && kr.Status != PromptStatus.None) return;
@@ -39,7 +39,7 @@ namespace C3DProTools
             string arg = "";
             if (mode != "Report")
             {
-                PromptResult ar = ed.GetString(new PromptStringOptions(mode == "Rename" ? "\nRenames (old=new, comma separated): " : mode == "Group" ? "\nGroups (sheet=group, comma separated; Sort to put each group together): " : "\nCopy (sheet=new name): ") { AllowSpaces = true });
+                PromptResult ar = ed.GetString(new PromptStringOptions(mode == "Fix" ? "\nFix the problems whose text contains (Enter: every fixable one): " : mode == "Rename" ? "\nRenames (old=new, comma separated): " : mode == "Group" ? "\nGroups (sheet=group, comma separated; Sort to put each group together): " : "\nCopy (sheet=new name): ") { AllowSpaces = true });
                 if (ar.Status != PromptStatus.OK) return;
                 arg = ar.StringResult.Trim();
             }
@@ -56,16 +56,26 @@ namespace C3DProTools
                 using (doc.LockDocument())
                 {
                     // Every entry must be old=new: a malformed one stops the whole request before anything changes.
-                    string[] entries = arg.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+                    string[] entries = mode == "Fix" ? new string[0] : arg.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                     bool sort = mode == "Group" && entries.Contains("Sort");
                     entries = entries.Where(x => x != "Sort").ToArray();
                     // A group may be empty (sheet=): takes the sheet out of its group.
                     string bad = entries.FirstOrDefault(x => x.Split('=').Length != 2 || x.Split('=').Take(mode == "Group" ? 1 : 2).Any(part => part.Trim().Length == 0));
                     if (bad != null) { log.AppendLine($"C3DPROSHEETS failed: \"{bad}\" is not old=new; nothing was changed."); return log.ToString(); }
                     var pairs = entries.Select(x => x.Split('=')).Select(x => (from: x[0].Trim(), to: x[1].Trim())).ToList();
-                    if (mode != "Report" && pairs.Count == 0 && !sort) { log.AppendLine($"C3DPROSHEETS failed: nothing to {mode.ToLowerInvariant()} in \"{arg}\"."); return log.ToString(); }
+                    if (mode != "Report" && mode != "Fix" && pairs.Count == 0 && !sort) { log.AppendLine($"C3DPROSHEETS failed: nothing to {mode.ToLowerInvariant()} in \"{arg}\"."); return log.ToString(); }
                     var touched = new List<string>();
-                    if (mode != "Report")
+                    if (mode == "Fix")
+                        using (Transaction tr = doc.Database.TransactionManager.StartTransaction())
+                        {
+                            // The fixable problems (those whose text contains arg), each as the window's Fix applies it; one UNDO.
+                            List<SheetRecord> sheets = SheetManager.Read(tr, doc.Database, p);
+                            var fixes = SheetManager.Check(tr, sheets, p).Where(i => i.Fix != null && (arg.Length == 0 || i.Text.IndexOf(arg, System.StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                            foreach (SheetIssue i in fixes) { i.Fix(tr); log.AppendLine($"Fixed {i.Layout}: {i.Text} ({i.FixText})"); }
+                            log.AppendLine($"{fixes.Count} problem(s) fixed.");
+                            tr.Commit();
+                        }
+                    else if (mode != "Report")
                         using (Transaction tr = doc.Database.TransactionManager.StartTransaction())
                         {
                             List<SheetRecord> sheets = SheetManager.Read(tr, doc.Database, p);
@@ -115,7 +125,7 @@ namespace C3DProTools
                             log.AppendLine($"  {s.Layout}: tab {s.Tab}, group \"{s.Group}\", tile-part \"{s.TilePart}\" ({(s.TileSource.Length > 0 ? s.TileSource : "not found")}), " +
                                            $"number \"{s.Attr(SheetManager.NumberTagOf(s, p))}\" ({SheetManager.NumberTagOf(s, p)}), title \"{s.Attr(p.SheetTitleTag)}\", " +
                                            $"match R \"{s.Attr(p.MatchRightTag)}\" L \"{s.Attr(p.MatchLeftTag)}\" U \"{s.Attr(p.MatchUpTag)}\" D \"{s.Attr(p.MatchDownTag)}\", " +
-                                           $"scale {s.ViewportScale} twist {s.Twist * 180 / System.Math.PI:0.###}°, key plan texts {s.KeyTexts.Count}" +
+                                           $"scale {s.ViewportScale} twist {s.Twist * 180 / System.Math.PI:0.###}°, key plan texts {s.KeyTexts.Count}, key map tiles {s.MapTiles.Count} step {s.MapPitch.dx:0.##}x{s.MapPitch.dy:0.##}, map hatches {s.MapHatchIds.Count} (marks \"{SheetManager.KeyMapTile(tr, s)}\", whole tile {SheetManager.KeyMapRight(tr, s)})" +
                                            (touched.Count > 0 ? $"\n    attributes: " + string.Join("; ", s.Attributes.Select(a => $"{a.Key}={(a.Value.Length > 40 ? a.Value.Substring(0, 40) + "…" : a.Value)}")) : ""));
                         List<SheetIssue> issues = SheetManager.Check(tr, sheets, p);
                         log.AppendLine($"Checks: {issues.Count(i => !i.IsNote)} problems ({issues.Count(i => !i.IsNote && i.Fix != null)} fixable), {issues.Count(i => i.IsNote)} notes.");
@@ -129,6 +139,8 @@ namespace C3DProTools
             {
                 C3DProLogger.Error("C3DPROSHEETS failed", ex);
                 log.AppendLine($"C3DPROSHEETS failed: {ex.Message}");
+                // Where it failed, for the report (the log file is not always kept).
+                foreach (string line in (ex.StackTrace ?? "").Split('\n').Where(l => l.Contains("C3DProTools") || l.Contains("Autodesk")).Take(6)) log.AppendLine("    " + line.Trim());
             }
             return log.ToString();
         }
