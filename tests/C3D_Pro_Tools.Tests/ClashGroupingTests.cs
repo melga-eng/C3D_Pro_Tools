@@ -108,5 +108,20 @@ namespace C3DProTools.Tests
         [Fact]
         public void Group_names_say_status_number_main_elements_and_count() =>
             Assert.Equal("Active 01 - IF-PIP-MVDCT-T1-212 - 14 clashes", ClashGrouping.GroupName("Active", 1, new[] { "IF-PIP-MVDCT-T1-212 (3)", "IF-PIP-MVDCT-T1-212 (4)" }, 14));
+
+        // The user's clash test names (screenshot 2026-11-26).
+        [Theory]
+        [InlineData("01 MV | B_MV vs DRY-LV", "", true)]
+        [InlineData("01 MV | B_MV vs DRY-LV", "dry", true)]
+        [InlineData("01 MV | B_MV vs DRY-LV", "lv mv", true)]
+        [InlineData("01 MV | B_MV vs PR-Storm Drainage", "dry", false)]
+        [InlineData("01 MV | B_MV vs DRY-LV", "dry -lv", false)]
+        [InlineData("01 MV | B_MV vs DRY-ICT", "dry -lv", true)]
+        [InlineData("01 MV | A_MV vs EX-Wet Gravity (SEW, DRN)", "ex-wet (sew", true)]
+        [InlineData("01 MV | B_MV vs PR-AGL Primary", "B_*AGL", true)]
+        [InlineData("01 MV | A_MV vs PR-AGL Primary", "B_*AGL", false)]
+        [InlineData("01 MV | B_MV vs DRY-LV", "-", true)]
+        public void Search_words_all_match_and_minus_words_exclude(string name, string query, bool expected) =>
+            Assert.Equal(expected, ClashGrouping.TestMatches(name, query));
     }
 }
