@@ -93,6 +93,12 @@ namespace C3DProTools.Navis
         private static readonly Color Band = Color.FromArgb(30, 41, 59), Accent = Color.FromArgb(37, 99, 235), Page = Color.FromArgb(248, 250, 252);
 
         private readonly CheckedListBox _tests = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
+        private readonly TextBox _search = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 6) };
+        private readonly CheckBox _onlyClashes = new CheckBox { Text = "Only tests with clashes", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 0, 6) };
+        private readonly Label _testsCount = new Label { AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139), Margin = new Padding(0, 4, 0, 0) };
+        private readonly List<TestItem> _all = new List<TestItem>();
+        private readonly HashSet<string> _ticked = new HashSet<string>();
+        private bool _showing;
         private readonly List<CheckBox> _statuses = new List<CheckBox>();
         private readonly RadioButton _item1 = new RadioButton { Text = "Item 1", AutoSize = true, Checked = true }, _item2 = new RadioButton { Text = "Item 2", AutoSize = true };
         private readonly NumericUpDown _gap = Number(1), _span = Number(25);
@@ -106,13 +112,13 @@ namespace C3DProTools.Navis
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 9f);
             BackColor = Page;
-            ClientSize = new Size(1040, 680);
-            MinimumSize = new Size(900, 600);
+            ClientSize = new Size(1100, 760);
+            MinimumSize = new Size(900, 740);   // the test list keeps at least ~8 rows
             StartPosition = FormStartPosition.CenterScreen;
 
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(0), Margin = new Padding(0) };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 380));
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
@@ -151,12 +157,15 @@ namespace C3DProTools.Navis
         private static TableLayoutPanel Card(string number, string title, string hint, out Panel body)
         {
             var card = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.White, Margin = new Padding(12, 12, 6, 6), Padding = new Padding(14, 12, 14, 12) };
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));   // fit the card, never grow past it
             card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             card.Paint += (s, e) => { using (var p = new Pen(Line)) e.Graphics.DrawRectangle(p, 0, 0, card.Width - 1, card.Height - 1); };
             card.Controls.Add(new Label { Text = $"{number}   {title}", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 11.5f), Margin = new Padding(0) }, 0, 0);
-            card.Controls.Add(new Label { Text = hint, AutoSize = true, ForeColor = Muted, MaximumSize = new Size(600, 0), Margin = new Padding(0, 2, 0, 8) }, 0, 1);
+            var hintLabel = new Label { Text = hint, AutoSize = true, ForeColor = Muted, MaximumSize = new Size(600, 0), Margin = new Padding(0, 2, 0, 8) };
+            card.Resize += (s, e) => hintLabel.MaximumSize = new Size(Math.Max(100, card.ClientSize.Width - card.Padding.Horizontal), 0);   // wraps to the card
+            card.Controls.Add(hintLabel, 0, 1);
             body = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
             card.Controls.Add(body, 0, 2);
             return card;
@@ -198,8 +207,11 @@ namespace C3DProTools.Navis
         {
             TableLayoutPanel card = Card("1", "Group clashes", "Old groups in the ticked tests are discarded and the clashes regrouped.", out Panel body);
             var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             for (int i = 0; i < 6; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var testsHead = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0) };
@@ -208,9 +220,34 @@ namespace C3DProTools.Navis
             Label testsCaption = Caption("Clash tests");
             testsCaption.Margin = new Padding(0, 0, 0, 4);
             testsHead.Controls.Add(testsCaption, 0, 0);
-            testsHead.Controls.Add(Row(Link("All", () => TickTests(true)), Link("None", () => TickTests(false))), 1, 0);
+            FlowLayoutPanel links = Row(Link("Tick shown", () => TickTests(true)), Link("Untick shown", () => TickTests(false)), Link("Untick all", ClearTicks));
+            links.WrapContents = false;   // a wrapping row in an auto-size column is cut off, not wrapped
+            testsHead.Controls.Add(links, 1, 0);
             t.Controls.Add(testsHead);
+
+            // Search: words all in the name, "-word" leaves out, "*" inside a word (ClashGrouping.TestMatches).
+            var find = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, Margin = new Padding(0) };
+            find.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            find.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            find.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            find.Controls.Add(new Label { Text = "Search", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink, Margin = new Padding(0, 0, 8, 6) }, 0, 0);
+            find.Controls.Add(_search, 1, 0);
+            find.Controls.Add(_onlyClashes, 2, 0);
+            t.Controls.Add(find);
+            var tip = new ToolTip();
+            tip.SetToolTip(_search, "Words in any order: \"mv dry\".  Leave out: \"dry -lv\".  Wildcard: \"B_*AGL\".  Esc clears.");
+            _search.TextChanged += (s, e) => ShowTests();
+            _search.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { _search.Clear(); e.SuppressKeyPress = true; } };
+            _onlyClashes.CheckedChanged += (s, e) => ShowTests();
+            _tests.ItemCheck += (s, e) =>
+            {
+                if (_showing) return;
+                string name = ((TestItem)_tests.Items[e.Index]).Name;
+                if (e.NewValue == CheckState.Checked) _ticked.Add(name); else _ticked.Remove(name);
+                BeginInvoke((Action)ShowCount);
+            };
             t.Controls.Add(_tests);
+            t.Controls.Add(_testsCount);
 
             t.Controls.Add(Caption("Statuses to group (each status on its own)"));
             var statuses = Row();
@@ -227,7 +264,9 @@ namespace C3DProTools.Navis
             rules.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             rules.Controls.Add(new Label { Text = "Main side (the network you change)", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink }, 0, 0);
             _item1.Margin = new Padding(0, 3, 10, 3); _item2.Margin = new Padding(0, 3, 0, 3);
-            rules.Controls.Add(Row(_item1, _item2), 1, 0);
+            FlowLayoutPanel sides = Row(_item1, _item2);
+            sides.WrapContents = false;
+            rules.Controls.Add(sides, 1, 0);
             rules.Controls.Add(new Label { Text = "Elements touching within (m)", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink }, 0, 1);
             rules.Controls.Add(_gap, 1, 1);
             rules.Controls.Add(new Label { Text = "Largest span of a group (m)", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink }, 0, 2);
@@ -244,6 +283,7 @@ namespace C3DProTools.Navis
             TableLayoutPanel card = Card("2", "Review and send", "Tick groups or single clashes, then select their items in the model or send them to Civil 3D.", out Panel body);
             card.Margin = new Padding(6, 12, 12, 6);
             var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -287,15 +327,16 @@ namespace C3DProTools.Navis
         public void Fill()
         {
             string current = (_groupTest.SelectedItem as TestItem)?.Name;
-            var ticked = new HashSet<string>(_tests.CheckedItems.Cast<TestItem>().Select(x => x.Name));
-            _tests.Items.Clear();
+            _all.Clear();
             _groupTest.Items.Clear();
             foreach (ClashTest t in ClashGrouperEngine.Tests(Doc))
             {
                 int n = ClashGrouperEngine.Results(t).Count;
-                _tests.Items.Add(new TestItem(t, n), ticked.Contains(t.DisplayName));
+                _all.Add(new TestItem(t, n));
                 _groupTest.Items.Add(new TestItem(t, n));
             }
+            _ticked.IntersectWith(_all.Select(x => x.Name));   // a test deleted in Navisworks is no longer ticked
+            ShowTests();
             int at = _groupTest.Items.Cast<TestItem>().ToList().FindIndex(x => x.Name == current);
             if (_groupTest.Items.Count > 0) _groupTest.SelectedIndex = at >= 0 ? at : 0;
             else FillGroups();
@@ -312,7 +353,43 @@ namespace C3DProTools.Navis
 
         private ClashTest Find(string name) => ClashGrouperEngine.Tests(Doc).FirstOrDefault(t => t.DisplayName == name);
 
-        private void TickTests(bool on) { for (int i = 0; i < _tests.Items.Count; i++) _tests.SetItemChecked(i, on); }
+        /// <summary>Lists the tests the search and the clash filter let through; ticks are kept for hidden tests too.</summary>
+        private void ShowTests()
+        {
+            _showing = true;
+            _tests.BeginUpdate();
+            _tests.Items.Clear();
+            foreach (TestItem ti in _all)
+                if ((!_onlyClashes.Checked || ti.Count > 0) && ClashGrouping.TestMatches(ti.Name, _search.Text))
+                    _tests.Items.Add(ti, _ticked.Contains(ti.Name));
+            _tests.EndUpdate();
+            _showing = false;
+            ShowCount();
+        }
+
+        private void ShowCount()
+        {
+            int hidden = _ticked.Count(n => !_tests.Items.Cast<TestItem>().Any(x => x.Name == n));
+            _testsCount.Text = $"{_tests.Items.Count} of {_all.Count} tests shown, {_ticked.Count} ticked" + (hidden > 0 ? $" ({hidden} hidden by the search: they are grouped too)" : "");
+        }
+
+        private void TickTests(bool on)
+        {
+            _showing = true;
+            for (int i = 0; i < _tests.Items.Count; i++)
+            {
+                _tests.SetItemChecked(i, on);
+                string name = ((TestItem)_tests.Items[i]).Name;
+                if (on) _ticked.Add(name); else _ticked.Remove(name);
+            }
+            _showing = false;
+            ShowCount();
+        }
+
+        private void ClearTicks() { _ticked.Clear(); ShowTests(); }
+
+        /// <summary>The ticked tests, shown or hidden by the search, in the model's order.</summary>
+        private List<TestItem> Ticked() => _all.Where(x => _ticked.Contains(x.Name)).ToList();
 
         private void TickRows(Func<RowTag, bool> on) { foreach (ListViewItem i in _groups.Items) i.Checked = on((RowTag)i.Tag); }
 
@@ -331,7 +408,7 @@ namespace C3DProTools.Navis
 
         private void RunGroup()
         {
-            List<TestItem> chosen = _tests.CheckedItems.Cast<TestItem>().ToList();
+            List<TestItem> chosen = Ticked();
             if (chosen.Count == 0) { Say("Tick the clash tests to group (left, step 1).", true); return; }
             if (!Options(out GroupingOptions o)) return;
             Cursor = Cursors.WaitCursor;
@@ -359,7 +436,7 @@ namespace C3DProTools.Navis
         private void RunUndo()
         {
             int n = 0;
-            foreach (TestItem ti in _tests.CheckedItems.Cast<TestItem>().ToList())
+            foreach (TestItem ti in Ticked())
             {
                 ClashTest t = Find(ti.Name);
                 if (t != null && ClashGrouperEngine.Undo(Doc, t)) n++;

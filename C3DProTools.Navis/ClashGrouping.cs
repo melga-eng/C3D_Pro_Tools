@@ -167,5 +167,23 @@ namespace C3DProTools.Navis
             string what = names.Count == 0 ? "" : string.Join(", ", names.Take(2)) + (names.Count > 2 ? $" +{names.Count - 2}" : "");
             return $"{status} {number:00}" + (what.Length > 0 ? " - " + what : "") + $" - {count} clashes";
         }
+
+        /// <summary>
+        /// The Clash Grouper's search box (2026-11-26): every word must be in the test name (any case, any order); a word
+        /// starting with "-" must not be ("mv dry -lv"); "*" matches anything inside a word ("B_*LV"). Empty: every test.
+        /// </summary>
+        public static bool TestMatches(string name, string query)
+        {
+            name = name ?? "";
+            foreach (string word in (query ?? "").Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                bool not = word.StartsWith("-") && word.Length > 1;
+                string w = not ? word.Substring(1) : word;
+                string pattern = string.Join(".*", w.Split('*').Select(Regex.Escape));
+                bool found = Regex.IsMatch(name, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if (found == not) return false;
+            }
+            return true;
+        }
     }
 }
