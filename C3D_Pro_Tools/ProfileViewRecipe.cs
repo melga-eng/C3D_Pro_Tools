@@ -116,6 +116,8 @@ namespace C3DProTools
         public double SplitMinLast { get; set; } = 100;
         public bool SplitBelow { get; set; } = true;
         public double SplitGap { get; set; } = 30;
+        /// <summary>The split gap is from one view's insertion point to the next one's (false: edge to edge).</summary>
+        public bool SplitGapFromInsertion { get; set; }
         public string SplitName { get; set; } = "{view} - P{n}";
         public bool SplitTrimParts { get; set; } = true;
         public bool SplitLabels { get; set; } = true;

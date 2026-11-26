@@ -20,6 +20,8 @@ namespace C3DProTools
         /// <summary>True: the parts go one under another below the source; false: in a row to its right.</summary>
         public bool Below = true;
         public double Gap = 30;
+        /// <summary>True: the gap is from one view's insertion point to the next one's; false: edge to edge (bands and title included).</summary>
+        public bool GapFromInsertion;
         public string NamePattern = "{view} - P{n}";
         public bool TrimParts = true, CopyLabels = true, FitElevation = true;
         public double Margin = 1.0;
@@ -212,15 +214,21 @@ namespace C3DProTools
                 sourceParts = ProfileViewMatch.PartsInView(tr, (ProfileView)tr.GetObject(sourceId, OpenMode.ForRead));
                 tr.Commit();
             }
-            double nextTop = sourceExt.MinPoint.Y - o.Gap, nextLeft = sourceExt.MaxPoint.X + o.Gap;
+            // Where each part's graph goes: below (or right of) the source and the parts before it, the gap edge to edge or
+            // insertion to insertion (ProfileViewMath.SplitOrigins).
+            double[] along = ProfileViewMath.SplitOrigins(o.Below, o.GapFromInsertion, o.Gap,
+                o.Below ? f.Origin.Y : f.Origin.X, o.Below ? sourceExt.MinPoint.Y : sourceExt.MaxPoint.X,
+                o.Below ? f.Top : f.Left, o.Below ? f.Bottom : f.Right,
+                parts.Select(q => o.Below ? (q.High - q.Low) * f.Vertical : (q.S1 - q.S0) * f.Horizontal).ToList(), out int overlapping);
+            if (overlapping > 0)
+                log.Add($"Warning: a {o.Gap:0.##} m gap from insertion to insertion is less than a view's size; {overlapping} part(s) overlap the view before them. Undo and use a larger gap.");
+            int at = 0;
             foreach (SplitPart p in parts)
             {
-                // Where the part's graph goes: below (or right of) the source and the parts before it.
                 double graphH = (p.High - p.Low) * f.Vertical, graphW = (p.S1 - p.S0) * f.Horizontal;
-                Point3d target = o.Below ? new Point3d(f.Origin.X, nextTop - f.Top - graphH, 0) : new Point3d(nextLeft + f.Left, f.Origin.Y, 0);
+                Point3d target = o.Below ? new Point3d(f.Origin.X, along[at], 0) : new Point3d(along[at], f.Origin.Y, 0);
+                at++;
                 p.Box = new Extents3d(new Point3d(target.X - f.Left, target.Y - f.Bottom, 0), new Point3d(target.X + graphW + f.Right, target.Y + graphH + f.Top, 0));
-                if (o.Below) nextTop = target.Y - f.Bottom - o.Gap;
-                else nextLeft = target.X + graphW + f.Right + o.Gap;
 
                 // 1. A new view of the same alignment (a copied view would share the source's part representations).
                 string name = p.Name;
@@ -297,6 +305,24 @@ namespace C3DProTools
                     if (zones.Count > 0) log.Add($"Cover zones: {marked} zone edge(s) marked.");
                     tr.Commit();
                 }
+
+            // Where each part's insertion point ended up, read back from the drawing, and its step from the one before.
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                Point3d prev = f.Origin;
+                foreach (SplitPart p in parts.Where(q => !q.ViewId.IsNull))
+                {
+                    try
+                    {
+                        Frame pf = Measure((ProfileView)tr.GetObject(p.ViewId, OpenMode.ForRead));
+                        double step = o.Below ? prev.Y - pf.Origin.Y : pf.Origin.X - prev.X;
+                        log.Add($"{p.Name}: insertion point {pf.Origin.X:0.###}, {pf.Origin.Y:0.###}; {step:0.###} m from the view before ({(o.GapFromInsertion ? "gap insertion to insertion" : "gap edge to edge")}).");
+                        prev = pf.Origin;
+                    }
+                    catch (Exception) { }
+                }
+                tr.Commit();
+            }
 
             if (o.Sheets) CreateSheets(db, parts, o, f, log);
 

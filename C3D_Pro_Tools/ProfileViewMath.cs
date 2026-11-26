@@ -142,5 +142,33 @@ namespace C3DProTools
             if (top && !existing && !proposed) return (3, 3);
             return null;
         }
+    
+        /// <summary>
+        /// Where split parts go along the stacking line (Y going down when <paramref name="below"/>, X going right otherwise):
+        /// each part's insertion point (its graph's corner at start station and lowest level). The gap is measured either edge to
+        /// edge (bands, axes and title included) or, your option 2026-11-26, from one view's insertion point to the next one's.
+        /// <paramref name="sizes"/>: each part's graph height (below) or width (right); <paramref name="near"/>/<paramref name="far"/>:
+        /// the frame beyond the graph on the side facing the view before / after (below: top / bottom; right: left / right).
+        /// <paramref name="overlaps"/>: how many parts would touch or cover the view before them (insertion gaps only).
+        /// </summary>
+        public static double[] SplitOrigins(bool below, bool fromInsertion, double gap, double sourceOrigin, double sourceEdge,
+            double near, double far, IList<double> sizes, out int overlaps)
+        {
+            overlaps = 0;
+            var at = new double[sizes.Count];
+            double dir = below ? -1 : 1;                       // the stacking direction
+            double prevOrigin = sourceOrigin, prevFarEdge = sourceEdge;
+            for (int i = 0; i < sizes.Count; i++)
+            {
+                // Measured along the stacking direction (t = dir * coordinate), every part's near edge is origin - nearSpan.
+                double nearSpan = below ? sizes[i] + near : near, farSpan = below ? far : sizes[i] + far;
+                double t = fromInsertion ? dir * prevOrigin + gap : dir * prevFarEdge + gap + nearSpan;
+                if (fromInsertion && t - nearSpan < dir * prevFarEdge - 1e-6) overlaps++;
+                at[i] = dir * t;
+                prevOrigin = at[i];
+                prevFarEdge = dir * (t + farSpan);
+            }
+            return at;
+        }
     }
 }
