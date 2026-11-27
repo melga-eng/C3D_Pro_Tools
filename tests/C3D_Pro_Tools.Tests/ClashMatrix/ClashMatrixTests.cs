@@ -210,4 +210,12 @@ public sealed class ClashMatrixTests : IDisposable
         string path = Path.Combine(temp, "table.csv"); var cells = new[] { "a,b", "he said \"hello\"", "line one\nline two", "" };
         CsvTable.Write(path, new[] { cells }); Assert.Equal(cells, Assert.Single(CsvTable.Read(path)));
     }
+
+    [Theory]
+    [InlineData("04 ICT | A_ICT vs PR-Storm Drainage", "04 ICT")]
+    [InlineData("01 MV | B_MV vs DRY-LV [CLR 300mm]", "01 MV")]
+    [InlineData("My own test", "Other tests")]
+    [InlineData("", "Other tests")]
+    public void A_tests_network_comes_from_its_name(string name, string network) =>
+        Assert.Equal(network, TestNames.NetworkOf(name));
 }

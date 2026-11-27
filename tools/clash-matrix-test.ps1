@@ -2,7 +2,10 @@
 param(
     [string]$Project = 'D:\Pinnacle Working Files\_General Files\01-Clash Matrix Models',
     [string]$NwfName = 'KSIA-Central Dry Networks-Clash Matrix.nwf',
-    [ValidateSet('Debug','Release')][string]$Configuration = 'Debug'
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
+    # acceptance (Codex's full check) or runtests (the Run Clash Tests window's run: -Networks '04 ICT;01 MV', or '*')
+    [ValidateSet('acceptance','runtests','runwindow')][string]$Operation = 'acceptance',
+    [string]$Networks = '*'
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -30,7 +33,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Automation host build failed.' }
 $request = Join-Path $run 'request.xml'
 $xml = New-Object System.Xml.XmlDocument
 $root = $xml.CreateElement('Request'); [void]$xml.AppendChild($root)
-$root.SetAttribute('Operation', 'acceptance'); $root.SetAttribute('Project', $copy); $root.SetAttribute('RedirectSourceRoot', $projectFull)
+$root.SetAttribute('Operation', $Operation); $root.SetAttribute('Networks', $Networks); $root.SetAttribute('Project', $copy); $root.SetAttribute('RedirectSourceRoot', $projectFull)
 $xml.Save($request)
 $hostExe = Join-Path $repo "ClashMatrix.Automation\bin\$Configuration\net48\ClashMatrix.Automation.exe"
 $fixture = Join-Path $repo "tests\drawing\ClashMatrix\bin\$Configuration\net48\ClashMatrixFixture.dll"

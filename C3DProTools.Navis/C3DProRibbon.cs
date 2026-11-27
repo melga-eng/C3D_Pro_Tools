@@ -13,8 +13,8 @@ namespace C3DProTools.Navis
         ToolTip = "Group clashes by connected elements, status and area; send them to Civil 3D")]
     [Command("ID_C3DPro_CivilLink", DisplayName = "Civil 3D Link", Icon = "CivilLink_16.png", LargeIcon = "CivilLink_32.png",
         ToolTip = "Shows whether Civil 3D's Navisworks Import can reach this Navisworks")]
-    [Command("ID_C3DPro_ClashMatrix", DisplayName = "Clash Matrix", Icon = "ClashGrouper_16.png", LargeIcon = "ClashGrouper_32.png",
-        ToolTip = "Sync model updates, maintain the Excel matrix, check model health and run clashes by network")]
+    [Command("ID_C3DPro_ClashMatrix", DisplayName = "Run Clash Tests", Icon = "ClashGrouper_16.png", LargeIcon = "ClashGrouper_32.png",
+        ToolTip = "Tick the networks and run their clash tests; set up the tests from the clash matrix once")]
     public class C3DProRibbon : CommandHandlerPlugin
     {
         public override int ExecuteCommand(string name, params string[] parameters)

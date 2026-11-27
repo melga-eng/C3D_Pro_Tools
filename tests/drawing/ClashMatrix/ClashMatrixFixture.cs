@@ -51,6 +51,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             }
             if ((string)request.Attribute("Operation") == "editcases") return EditCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "finish") return FinishCases(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "runwindow") return RunWindow(doc, request, args[2]);
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
             reportPath = args[2]; checks = new XElement("Acceptance", new XAttribute("Nwf", doc.FileName));
             string project = (string)request.Attribute("Project"), output = Path.GetDirectoryName(args[2]);
@@ -60,7 +61,8 @@ public sealed class ClashMatrixFixture : AddInPlugin
             string workbook = Path.Combine(ProjectFiles.DataFolder(project), "ClashMatrix.xlsx");
             var m = MatrixOperations.DefaultDefinition(); MatrixWorkbook.Write(workbook, m); m = MatrixWorkbook.Read(workbook);
             // Exercise the actual first-use GUI Preview, which must adopt matching GUIDs even with zero changes.
-            using (var setup = new FormClashMatrix(doc)) typeof(FormClashMatrix).GetMethod("Preview", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(setup, null);
+            // (The old matrix window is gone, 2026-11-27; its Preview was this call.)
+            MatrixEngine.Preview(doc, m, MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName)));
             var initialState = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName));
             Check("First-use Preview adopts all existing identities", initialState.Tests.Count == 162 && initialState.Sets.Count == 32);
             var first = MatrixEngine.Apply(doc, m, project); Check("32 sets / 162 definitions", m.Sets.Count == 32 && m.Generate().Count == 162);
@@ -125,20 +127,16 @@ public sealed class ClashMatrixFixture : AddInPlugin
             Check("Refresh after sync succeeds", doc.UpdateFiles());
             test = MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).Single(t => t.DisplayName == definition.Name);
             Check("Review information survives sync and refresh", MatrixEngine.Results(test).Single(r => r.Guid == chosenGuid).Status == ClashResultStatus.Reviewed);
-            using (var form = new FormClashMatrix(doc))
+            using (var form = new FormClashRun())
             {
-                form.ShowInTaskbar = false; form.Opacity = 0; form.Show(); System.Windows.Forms.Application.DoEvents();
-                var tabs = (System.Windows.Forms.TabControl)typeof(FormClashMatrix).GetField("tabs", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form);
-                var runGrid = (System.Windows.Forms.DataGridView)typeof(FormClashMatrix).GetField("results", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); runGrid.DataSource = new System.ComponentModel.BindingList<MatrixRunRow>(second); runGrid.Columns["PresentResultIds"].Visible = false;
-                var healthGrid = (System.Windows.Forms.DataGridView)typeof(FormClashMatrix).GetField("health", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); healthGrid.DataSource = new System.ComponentModel.BindingList<MatrixIssue>(health);
-                foreach (int width in new[] { 1220, 980 })
+                // The Run Clash Tests window, rendered with this run's rows (2026-11-27).
+                form.ShowInTaskbar = false; form.Opacity = 0; form.Show(); form.Fill(); System.Windows.Forms.Application.DoEvents();
+                var grid = (System.Windows.Forms.DataGridView)typeof(FormClashRun).GetField("_results", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form);
+                grid.DataSource = second.ToList();
+                foreach (int width in new[] { 1100, 900 })
                 {
-                    form.ClientSize = new Size(width, 820);
-                    for (int page = 0; page < tabs.TabCount; page++)
-                    {
-                        tabs.SelectedIndex = page; form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
-                        using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(output, "ClashMatrix-window-" + width + "-" + page + ".png")); }
-                    }
+                    form.ClientSize = new Size(width, 720); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+                    using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(output, "RunClashTests-window-a-" + width + ".png")); }
                 }
                 form.Close();
             }
@@ -176,6 +174,47 @@ public sealed class ClashMatrixFixture : AddInPlugin
         Check("Runner walks tests inside folders", MatrixEngine.Tests(container).Count() == 1);
         checks.SetAttributeValue("Passed", true); new XDocument(checks).Save(report); return 0;
     }
+    /// <summary>
+    /// The Run Clash Tests window as the user drives it (2026-11-27): tick the requested networks, press Run tests, read the
+    /// results table and the status line, save a picture of the window.
+    /// </summary>
+    int RunWindow(Document doc, XElement request, string report)
+    {
+        var nets = new HashSet<string>(MatrixDefinition.Keys((string)request.Attribute("Networks") ?? "*"), StringComparer.OrdinalIgnoreCase);
+        var x = new XElement("RunWindow");
+        using (var form = new FormClashRun())
+        {
+            form.ShowInTaskbar = false; form.Show(); form.Fill(); System.Windows.Forms.Application.DoEvents();
+            BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic;
+            var list = (System.Windows.Forms.CheckedListBox)typeof(FormClashRun).GetField("_networks", f).GetValue(form);
+            x.Add(new XElement("Networks", list.Items.Cast<object>().Select(i => new XElement("Network", i.ToString()))));
+            for (int i = 0; i < list.Items.Count; i++)
+            {
+                string name = (string)list.Items[i].GetType().GetField("Name").GetValue(list.Items[i]);
+                list.SetItemChecked(i, nets.Contains("*") || nets.Contains(name));
+            }
+            System.Windows.Forms.Application.DoEvents();
+            x.Add(new XElement("Before", ((System.Windows.Forms.Label)typeof(FormClashRun).GetField("_count", f).GetValue(form)).Text));
+            ((System.Windows.Forms.Button)typeof(FormClashRun).GetField("_run", f).GetValue(form)).PerformClick();
+            System.Windows.Forms.Application.DoEvents();
+            var grid = (System.Windows.Forms.DataGridView)typeof(FormClashRun).GetField("_results", f).GetValue(form);
+            x.Add(new XElement("Status", ((System.Windows.Forms.Label)typeof(FormClashRun).GetField("_status", f).GetValue(form)).Text));
+            x.Add(grid.Rows.Cast<System.Windows.Forms.DataGridViewRow>().Select(r => r.DataBoundItem as MatrixRunRow).Where(r => r != null)
+                .Select(r => new XElement("Test", new XAttribute("Name", r.Test), new XAttribute("Type", r.Type), new XAttribute("Total", r.Total), new XAttribute("New", r.New), new XAttribute("Seconds", Math.Round(r.Seconds, 1)), new XAttribute("Error", r.Error))));
+            foreach (int width in new[] { 1100, 900 })
+            {
+                form.ClientSize = new Size(width, 720); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+                using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), "RunClashTests-" + width + ".png")); }
+            }
+            // The set-up link on a model that already has every matrix test: nothing to add, no question asked.
+            typeof(FormClashRun).GetMethod("SetUp", f).Invoke(form, null);
+            x.Add(new XElement("SetUpStatus", ((System.Windows.Forms.Label)typeof(FormClashRun).GetField("_status", f).GetValue(form)).Text));
+            form.Close();
+        }
+        new XDocument(x).Save(report);
+        return 0;
+    }
+
     int FinishCases(Document doc, XElement request, string report)
     {
         reportPath = report; checks = new XElement("SyncAndWindowAcceptance"); string project = (string)request.Attribute("Project"), output = Path.GetDirectoryName(report);
@@ -187,22 +226,19 @@ public sealed class ClashMatrixFixture : AddInPlugin
         Check("Overwritten model is archived", Directory.EnumerateFiles(Path.Combine(project, "_Archive"), entry.File, SearchOption.AllDirectories).Any());
         Check("Reviewed status and comment survive sync", MatrixEngine.Tests(doc.GetClash().TestsData.Value.TestsRoot).SelectMany(MatrixEngine.Results).Any(r => r.Guid == reviewed && r.Status == ClashResultStatus.Reviewed && r.Comments.Any(c => c.Body == "Keep this reviewed clash comment")));
         var reports = Directory.GetFiles(RunHistory.Folder(project, doc.FileName), "Clash Run_*.csv").OrderByDescending(s => s).First(); var rows = RunHistory.Read(reports);
-        using (var form = new FormClashMatrix(doc))
-        {
-            form.ShowInTaskbar = false; form.Opacity = 0; form.Show(); System.Windows.Forms.Application.DoEvents();
-            var tabs = (System.Windows.Forms.TabControl)typeof(FormClashMatrix).GetField("tabs", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form);
-            var grid = (System.Windows.Forms.DataGridView)typeof(FormClashMatrix).GetField("results", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); grid.DataSource = new System.ComponentModel.BindingList<MatrixRunRow>(rows); grid.Columns["PresentResultIds"].Visible = false;
-            foreach (int width in new[] { 1220, 980 })
+        using (var form = new FormClashRun())
             {
-                form.ClientSize = new Size(width, 820);
-                for (int page = 0; page < tabs.TabCount; page++)
+                // The Run Clash Tests window, rendered with this run's rows (2026-11-27).
+                form.ShowInTaskbar = false; form.Opacity = 0; form.Show(); form.Fill(); System.Windows.Forms.Application.DoEvents();
+                var grid = (System.Windows.Forms.DataGridView)typeof(FormClashRun).GetField("_results", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form);
+                grid.DataSource = rows.ToList();
+                foreach (int width in new[] { 1100, 900 })
                 {
-                    tabs.SelectedIndex = page; form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
-                    using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(output, "ClashMatrix-window-" + width + "-" + page + ".png")); }
+                    form.ClientSize = new Size(width, 720); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+                    using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(output, "RunClashTests-window-b-" + width + ".png")); }
                 }
+                form.Close();
             }
-            form.Close();
-        }
         Check("Window renders all four pages at two widths", Directory.GetFiles(output, "ClashMatrix-window-*.png").Length >= 8);
         checks.SetAttributeValue("Passed", true); new XDocument(checks).Save(report); return 0;
     }
