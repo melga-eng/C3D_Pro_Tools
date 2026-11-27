@@ -26,7 +26,7 @@ namespace C3DProTools.Navis.ClashMatrix
         private readonly CheckedListBox _networks = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
         private readonly CheckBox _hard = new CheckBox { Text = "Hard", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 16, 0) };
         private readonly CheckBox _clearance = new CheckBox { Text = "Clearance", AutoSize = true, Checked = true, Margin = new Padding(0) };
-        private readonly Label _count = new Label { AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f), Margin = new Padding(0, 12, 0, 0) };
+        private readonly Label _count = new Label { AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f), Margin = new Padding(0, 12, 0, 0) };
         private readonly Label _model = new Label { AutoSize = true, ForeColor = Color.FromArgb(203, 213, 225), Margin = new Padding(0, 4, 0, 0) };
         private readonly DataGridView _results = new DataGridView
         {
@@ -73,6 +73,7 @@ namespace C3DProTools.Navis.ClashMatrix
             _networks.ItemCheck += (s, e) => BeginInvoke((Action)ShowCount);
             _hard.CheckedChanged += (s, e) => ShowCount();
             _clearance.CheckedChanged += (s, e) => ShowCount();
+            Activated += (s, e) => { if (!_busy && NavisApp.ActiveDocument != null) try { Fill(false); } catch (Exception) { } };
             FormClosing += (s, e) => { if (_busy) e.Cancel = true; else SaveSettings(); };
         }
 
@@ -188,7 +189,9 @@ namespace C3DProTools.Navis.ClashMatrix
         private static Document Doc => NavisApp.ActiveDocument;
 
         /// <summary>Reads the model's clash tests and lists their networks (ticks kept, or remembered from last time).</summary>
-        public void Fill()
+        public void Fill() => Fill(true);
+
+        private void Fill(bool say)
         {
             var ticked = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
             if (ticked.Count == 0) ticked = ReadSettings();
@@ -198,7 +201,7 @@ namespace C3DProTools.Navis.ClashMatrix
             foreach (var g in _tests.GroupBy(t => TestNames.NetworkOf(t.DisplayName), StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key == TestNames.Other ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
                 _networks.Items.Add(new NetworkItem { Name = g.Key, Tests = g.Count() }, ticked.Contains(g.Key));
             ShowCount();
-            Say(_tests.Count == 0
+            if (say) Say(_tests.Count == 0
                 ? "This model has no clash tests yet. Use \"Set up the tests from the clash matrix\" at the bottom left (once)."
                 : "Tick the networks and press Run tests.");
         }
@@ -206,14 +209,22 @@ namespace C3DProTools.Navis.ClashMatrix
         private List<ClashTest> Chosen()
         {
             var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
-            return _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) &&
+            return _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && t.TestType != ClashTestType.Duplicate &&
                                      (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked)).ToList();
+        }
+
+        /// <summary>Duplicates tests of the ticked networks: never run here (review finding), only counted.</summary>
+        private int DuplicatesLeftOut()
+        {
+            var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
+            return _tests.Count(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && t.TestType == ClashTestType.Duplicate);
         }
 
         private void ShowCount()
         {
             int n = Chosen().Count;
-            _count.Text = n == 0 ? "No tests chosen" : $"{n} test(s) will run";
+            int dup = DuplicatesLeftOut();
+            _count.Text = (n == 0 ? "No tests chosen" : $"{n} test(s) will run") + (dup > 0 ? $"  ({dup} Duplicates test(s) left out: run them in Clash Detective)" : "");
             if (_run != null) _run.Enabled = n > 0 && !_busy;
         }
 
@@ -222,6 +233,7 @@ namespace C3DProTools.Navis.ClashMatrix
         private void RunChosen()
         {
             if (_busy) return;
+            Fill(false);   // the model may have changed since the window was filled (review finding): choose from the active one
             List<ClashTest> chosen = Chosen();
             if (chosen.Count == 0) { Say("Tick at least one network and one test type.", true); return; }
             SaveSettings();
@@ -247,7 +259,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 try { if (progress != null) NavisApp.EndProgress(); } catch (Exception) { }
                 _busy = false; UseWaitCursor = false;
                 _results.DataSource = rows.OrderByDescending(r => r.Error.Length > 0).ThenByDescending(r => r.Total).ThenBy(r => r.Test).ToList();
-                Fill();
+                Fill(false);
                 if (rows.Count > 0)
                 {
                     int problems = rows.Count(r => r.Error.Length > 0);
@@ -277,7 +289,11 @@ namespace C3DProTools.Navis.ClashMatrix
                 string workbook = Path.Combine(ProjectFiles.DataFolder(project), "ClashMatrix.xlsx");
                 MatrixDefinition matrix = File.Exists(workbook) ? MatrixWorkbook.Read(workbook) : MatrixOperations.DefaultDefinition();
                 string source = File.Exists(workbook) ? "your matrix " + workbook : "the KSIA clash matrix built into C3D Pro";
-                var plan = MatrixEngine.Preview(doc, matrix, MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName)));
+                var state = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName));
+                var plan = MatrixEngine.Preview(doc, matrix, state);
+                // Remember which existing tests are which matrix test, even with nothing to change (review finding): a later
+                // set-up then updates them instead of adding copies.
+                state.Write(MatrixBindings.PathFor(project, doc.FileName));
                 int add = plan.Count(c => c.Action == "Add"), update = plan.Count(c => c.Action == "Update");
                 int tests = matrix.Generate().Count;
                 if (add + update == 0) { Say($"All {tests} tests of {source} are already in this model. Nothing to set up.", false); return; }

@@ -1,4 +1,4 @@
 Branch feature/clash-matrix-simple.
 Changed: Clash Matrix window replaced by "Run Clash Tests" (FormClashRun): networks from test names, Hard/Clearance, Run, results table; runs the model's tests (MatrixEngine.RunTests), no Excel; one-time set-up link (Preview + confirm + Apply, workbook or built-in KSIA matrix). Old FormClashMatrix deleted; engine/automation kept; fixture gains runwindow, script gains -Operation/-Networks.
 Checked: 1317 unit tests (4 new); `tools/clash-matrix-test.ps1 -Operation runwindow -Networks '01 MV'` and `'04 ICT'` on project copies: real runs, table and pictures; set-up link says nothing to add.
-Not done: not clicked by the user; Codex's old acceptance (sync/health) not rerun after the window change. DRY-LV search set finds nothing in the project (model or set issue, not checked).
+Not done: not clicked by the user; Codex's old acceptance (sync/health) not rerun. Review: 3 findings fixed (refresh tests from the active model before Run and on activation; set-up keeps found identities; Duplicate tests left out). LV search set finds nothing: all 02 LV tests and tests vs DRY-LV cannot run (project issue, not fixed).

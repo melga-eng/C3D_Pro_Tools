@@ -334,7 +334,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 {
                     var test = data.ResolveGuid(id) as ClashTest ?? throw new InvalidOperationException("The test is no longer in the model.");
                     row.Test = test.DisplayName; row.Network = TestNames.NetworkOf(test.DisplayName);
-                    row.Type = test.TestType == ClashTestType.Clearance ? "Clearance" : "Hard"; row.ToleranceMm = Math.Round(test.Tolerance * 1000, 1);
+                    row.Type = test.TestType == ClashTestType.Clearance ? "Clearance" : test.TestType == ClashTestType.Duplicate ? "Duplicates" : "Hard"; row.ToleranceMm = Math.Round(test.Tolerance * 1000, 1);
                     progress?.Invoke(rows.Count, ids.Count, test.DisplayName);
                     if (test.SelectionA.Selection.GetSelectedItems(doc).Count == 0) throw new InvalidOperationException("Side A finds nothing: its search set is empty or missing.");
                     if (test.SelectionB.Selection.GetSelectedItems(doc).Count == 0) throw new InvalidOperationException("Side B finds nothing: its search set is empty or missing.");
