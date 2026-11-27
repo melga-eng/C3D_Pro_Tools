@@ -1,0 +1,16 @@
+{
+  "Files": [
+    "C:\\Users\\melga\\Desktop\\temp\\IFC Tile 105 N4.dwg",
+    "C:\\Users\\melga\\Desktop\\temp\\REF_BLOCK.dwg",
+    "C:\\Users\\melga\\Desktop\\temp\\AF00020136002H-E00041-MGC-XX-MOD-CS-XX-000004.dwg",
+    "C:\\Users\\melga\\Desktop\\temp\\TEST DRAWING.dwg"
+  ],
+  "Options": {
+    "MergeDuplicates": true,
+    "DeleteUnused": true,
+    "RepeatPurge": true,
+    "ImportMissing": true,
+    "TemplatePath": "C:\\Users\\melga\\Desktop\\temp\\REF_BLOCK.dwg",
+    "Overwrite": true
+  }
+}

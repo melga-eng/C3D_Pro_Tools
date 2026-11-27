@@ -25,6 +25,8 @@ namespace C3DProTools
         public string MappingPath { get; set; } = "";
         public string PullPath { get; set; } = "";
 
+        public StyleBatchSettings Batch { get; set; }
+
         public string BatchFolder { get; set; } = "";
         public bool BatchSubfolders { get; set; }
         public bool BatchImportMissing { get; set; }

@@ -14,24 +14,6 @@ namespace C3DProTools
 {
     internal enum ConflictMode { Skip, Overwrite, Rename }
 
-    /// <summary>Counts and messages from one operation.</summary>
-    internal sealed class OpResult
-    {
-        public readonly string Title;
-        public int Changed, Skipped, Failed;
-        public readonly List<string> Log = new List<string>();
-        public OpResult(string title) { Title = title; }
-
-        public string Summary(string verb) =>
-            $"{Title}: {Changed} {verb}" + (Skipped > 0 ? $", {Skipped} skipped" : "") + (Failed > 0 ? $", {Failed} failed" : "") + ".";
-
-        public void Add(OpResult other)
-        {
-            Changed += other.Changed; Skipped += other.Skipped; Failed += other.Failed;
-            Log.AddRange(other.Log);
-        }
-    }
-
     /// <summary>The styles of one drawing with their scanned usage. Reload after any change to the drawing.</summary>
     internal sealed class StyleSession
     {
@@ -170,10 +152,13 @@ namespace C3DProTools
         {
             Path = path;
             Db = new Database(false, true);
+            Database previous = HostApplicationServices.WorkingDatabase;
             try
             {
                 Db.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, "");
                 Db.CloseInput(true);
+                HostApplicationServices.WorkingDatabase = Db;
+                _ = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(Db).Styles;
                 using (Transaction tr = Db.TransactionManager.StartTransaction())
                 {
                     Items = StyleCatalog.Build(Db, tr);
@@ -182,74 +167,14 @@ namespace C3DProTools
             }
             catch
             {
+                HostApplicationServices.WorkingDatabase = previous;
                 Db.Dispose();
                 throw;
             }
+            finally { HostApplicationServices.WorkingDatabase = previous; }
         }
 
         public void Dispose() => Db.Dispose();
-    }
-
-    /// <summary>Find/replace, prefix, suffix and case rules applied to names or descriptions.</summary>
-    internal sealed class RenameRule
-    {
-        public bool TargetDescription { get; set; }
-        public string Find { get; set; } = "";
-        public string Replace { get; set; } = "";
-        public bool MatchCase { get; set; }
-        public bool UseRegex { get; set; }
-        public string AddPrefix { get; set; } = "";
-        public string RemovePrefix { get; set; } = "";
-        public string AddSuffix { get; set; } = "";
-        public string RemoveSuffix { get; set; } = "";
-        /// <summary>0 = keep, 1 = UPPER, 2 = lower, 3 = Title Case.</summary>
-        public int CaseMode { get; set; }
-
-        public bool IsEmpty => string.IsNullOrEmpty(Find) && string.IsNullOrEmpty(AddPrefix) && string.IsNullOrEmpty(RemovePrefix)
-                               && string.IsNullOrEmpty(AddSuffix) && string.IsNullOrEmpty(RemoveSuffix) && CaseMode == 0;
-
-        /// <summary>Returns the new text, or null with an error when the find pattern is not a valid expression.</summary>
-        public string Apply(string text, out string error)
-        {
-            error = null;
-            string s = text ?? "";
-            StringComparison cmp = MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-            if (!string.IsNullOrEmpty(Find))
-            {
-                if (UseRegex)
-                {
-                    try { s = Regex.Replace(s, Find, Replace ?? "", MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase); }
-                    catch (ArgumentException ex) { error = "Invalid pattern: " + ex.Message; return null; }
-                }
-                else s = ReplaceAll(s, Find, Replace ?? "", cmp);
-            }
-            if (!string.IsNullOrEmpty(RemovePrefix) && s.StartsWith(RemovePrefix, cmp)) s = s.Substring(RemovePrefix.Length);
-            if (!string.IsNullOrEmpty(RemoveSuffix) && s.EndsWith(RemoveSuffix, cmp)) s = s.Substring(0, s.Length - RemoveSuffix.Length);
-            // Names that already carry the prefix/suffix are left alone, so running the rule twice changes nothing.
-            if (!string.IsNullOrEmpty(AddPrefix) && !s.StartsWith(AddPrefix, cmp)) s = AddPrefix + s;
-            if (!string.IsNullOrEmpty(AddSuffix) && !s.EndsWith(AddSuffix, cmp)) s += AddSuffix;
-            switch (CaseMode)
-            {
-                case 1: s = s.ToUpperInvariant(); break;
-                case 2: s = s.ToLowerInvariant(); break;
-                case 3: s = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(s.ToLowerInvariant()); break;
-            }
-            return s;
-        }
-
-        private static string ReplaceAll(string source, string find, string replace, StringComparison cmp)
-        {
-            StringBuilder sb = new StringBuilder();
-            int start = 0, index;
-            while ((index = source.IndexOf(find, start, cmp)) >= 0)
-            {
-                sb.Append(source, start, index - start).Append(replace);
-                start = index + find.Length;
-            }
-            return sb.Append(source, start, source.Length - start).ToString();
-        }
-
-        public RenameRule Clone() => (RenameRule)MemberwiseClone();
     }
 
     internal sealed class PlannedRename
@@ -410,6 +335,7 @@ namespace C3DProTools
                     if (!purgeable.Contains(item.Id))
                     {
                         result.Skipped++;
+                        result.InformationalSkipped++;
                         result.Log.Add($"{item.Name}: kept, nothing references it that the scan can see, but AutoCAD Purge does not confirm it is free (report only)");
                         continue;
                     }
@@ -486,6 +412,7 @@ namespace C3DProTools
             List<StyleItem> sources = pairs.Select(p => session.Find(p.Key.Id)).Where(i => i != null).ToList();
             OpResult deleted = Delete(session, sources);
             result.Changed = deleted.Changed;
+            // A requested merge that could not remove its source is still an actionable skip.
             result.Skipped = deleted.Skipped;
             result.Failed += deleted.Failed;
             result.Log.AddRange(deleted.Log);
@@ -646,10 +573,11 @@ namespace C3DProTools
             bool skipExisting = mode != ConflictMode.Overwrite && mode != ConflictMode.Rename;
             HashSet<string> existing = skipExisting ? new HashSet<string>(StyleSession.ItemsOf(dest).Select(i => i.Key)) : new HashSet<string>();
             Dictionary<string, ObjectIdCollection> acad = new Dictionary<string, ObjectIdCollection>();
+            var acadKeys = new Dictionary<ObjectId, string>();
             foreach (StyleItem item in styles)
             {
                 if (item.IsChild) { result.Skipped++; continue; }
-                if (skipExisting && existing.Contains(item.Key)) { result.Skipped++; continue; }
+                if (skipExisting && existing.Contains(item.Key)) { result.Skipped++; result.InformationalSkipped++; continue; }
                 if (item.IsCivil)
                 {
                     try
@@ -663,6 +591,7 @@ namespace C3DProTools
                 {
                     if (!acad.TryGetValue(item.Category, out ObjectIdCollection ids)) acad[item.Category] = ids = new ObjectIdCollection();
                     ids.Add(item.Id);
+                    acadKeys[item.Id] = item.Key;
                 }
             }
 
@@ -679,6 +608,13 @@ namespace C3DProTools
                     foreach (IdPair p in map) if (p.IsPrimary && p.IsCloned) copied++;
                     result.Changed += copied;
                     result.Skipped += group.Value.Count - copied;
+                    if (group.Value.Count > copied)
+                    {
+                        // Earlier exports can already have brought these styles in as dependencies.
+                        var present = new HashSet<string>(StyleSession.ItemsOf(dest).Select(i => i.Key));
+                        int missing = group.Value.Cast<ObjectId>().Count(id => !present.Contains(acadKeys[id]));
+                        result.InformationalSkipped += Math.Max(0, group.Value.Count - copied - missing);
+                    }
                 }
                 catch (Exception ex) { result.Failed += group.Value.Count; result.Log.Add($"{group.Key}: {ex.Message}"); }
             }

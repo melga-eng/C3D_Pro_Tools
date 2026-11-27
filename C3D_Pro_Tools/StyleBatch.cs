@@ -1,4 +1,4 @@
-﻿using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.DatabaseServices;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -30,32 +30,12 @@ namespace C3DProTools
                 foreach (StyleItem c in candidates) tried.Add(c.Id);
 
                 OpResult pass1 = Delete(session, candidates);
-                total.Changed += pass1.Changed;
-                total.Failed += pass1.Failed;
-                total.Log.AddRange(pass1.Log);
+                total.Add(pass1);
                 if (pass1.Changed == 0) break;
                 total.Log.Add($"Pass {pass}: {pass1.Changed} style(s) deleted.");
             }
             return total;
         }
-    }
-
-    internal sealed class BatchOptions
-    {
-        public bool ImportMissing, OverwriteFromTemplate, ApplyMapping, MergeDuplicates, Rename, DeleteUnused, RepeatPurge = true;
-        public string TemplatePath = "", MappingPath = "";
-        public RenameRule Rule;
-        /// <summary>True: save over each file (a .bak copy is kept). False: save into <see cref="OutputFolder"/>.</summary>
-        public bool Overwrite = true;
-        public string OutputFolder = "";
-    }
-
-    internal sealed class BatchFileResult
-    {
-        public string File = "";
-        public string Status = "";
-        public int Imported, Merged, Renamed, Deleted;
-        public string Note = "";
     }
 
     /// <summary>Runs the style clean-up on drawings that are not open, reading and saving each one in the background.</summary>
@@ -72,24 +52,40 @@ namespace C3DProTools
             {
                 notes.Add(result.Summary("changed"));
                 notes.AddRange(result.Log);
-                if (result.Skipped > 0) hasProblems = true;
+                if (result.HasProblems) hasProblems = true;
                 if (result.Failed > 0)
                     failures.Add(result.Title + ": " + (result.Log.Count > 0
                         ? string.Join("; ", result.Log) : $"{result.Failed} failed"));
             }
+            status ??= _ => { };
+            string staging = null;
+            bool loaded = false;
             StyleTemplate mappingTemplate = null;
             Database previous = HostApplicationServices.WorkingDatabase;
             using (Database db = new Database(false, true))
             {
                 try
                 {
+                    if ((File.GetAttributes(path) & FileAttributes.ReadOnly) != 0)
+                    {
+                        r.Status = "Skipped";
+                        notes.Add("open elsewhere/read-only");
+                        return r;
+                    }
+                    // Test the OS lock before Civil 3D reads anything. An inaccessible drawing is an independent skip.
+                    using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
                     db.ReadDwgFile(path, FileOpenMode.OpenForReadAndWriteNoShare, true, "");
                     db.CloseInput(true);
+                    loaded = true;
                     HostApplicationServices.WorkingDatabase = db;
+                    // Catalog.Build otherwise suppresses a failed Civil binding and returns only AutoCAD styles.
+                    _ = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(db).Styles;
+                    StyleBatchIntegrity before = StyleBatchIntegrity.Read(db);
 
                     StyleSession session = new StyleSession(db);
                     status("Scanning styles...");
                     session.Reload();
+                    r.StylesBefore = session.Items.Count;
 
                     if (template != null && o.ImportMissing)
                     {
@@ -98,9 +94,10 @@ namespace C3DProTools
                         {
                             status($"Importing {missing.Count} missing style(s)...");
                             OpResult imp = StyleOperations.Import(template.Db, db, missing, ConflictMode.Skip);
-                            r.Imported += imp.Changed;
+                            int countBefore = session.Items.Count;
                             RecordResult(imp);
                             session.Reload();
+                            r.Imported += session.Items.Count - countBefore;
                         }
                     }
                     if (template != null && o.OverwriteFromTemplate)
@@ -109,9 +106,10 @@ namespace C3DProTools
                         List<StyleItem> matching = template.Items.Where(t => !t.IsChild && drawingKeys.Contains(t.Key)).ToList();
                         status($"Updating {matching.Count} style(s) from the template...");
                         OpResult upd = StyleOperations.Import(template.Db, db, matching, ConflictMode.Overwrite);
-                        r.Imported += upd.Changed;
+                        int countBefore = session.Items.Count;
                         RecordResult(upd);
                         session.Reload();
+                        r.Imported += session.Items.Count - countBefore;
                     }
                     if (o.ApplyMapping && mapping != null && mapping.Count > 0)
                     {
@@ -128,9 +126,10 @@ namespace C3DProTools
                             {
                                 status($"Importing {needed.Count} mapping target style(s)...");
                                 OpResult imp = StyleOperations.Import(template.Db, db, needed, ConflictMode.Skip);
-                                r.Imported += imp.Changed;
+                                int countBefore = session.Items.Count;
                                 RecordResult(imp);
                                 session.Reload();
+                                r.Imported += session.Items.Count - countBefore;
                                 present = new HashSet<string>(session.Items.Select(i => i.Key));
                             }
                         }
@@ -145,10 +144,11 @@ namespace C3DProTools
                         if (pairs.Count > 0)
                         {
                             status($"Merging {pairs.Count} mapped style(s)...");
+                            int countBefore = session.Items.Count;
                             OpResult m = StyleOperations.Merge(session, pairs);
-                            r.Merged += m.Changed;
                             RecordResult(m);
                             session.Reload();
+                            r.Merged += countBefore - session.Items.Count;
                         }
                     }
                     if (o.MergeDuplicates)
@@ -158,10 +158,11 @@ namespace C3DProTools
                         if (pairs.Count > 0)
                         {
                             status($"Merging {pairs.Count} duplicate(s)...");
+                            int countBefore = session.Items.Count;
                             OpResult m = StyleOperations.Merge(session, pairs);
-                            r.Merged += m.Changed;
                             RecordResult(m);
                             session.Reload();
+                            r.Merged += countBefore - session.Items.Count;
                         }
                     }
                     if (o.Rename && o.Rule != null && !o.Rule.IsEmpty)
@@ -185,9 +186,18 @@ namespace C3DProTools
                     if (o.DeleteUnused)
                     {
                         status("Deleting unused styles...");
-                        OpResult p = StyleOperations.DeepPurge(session, i => true, new HashSet<ObjectId>(), o.RepeatPurge);
-                        r.Deleted += p.Changed;
+                        int countBefore = session.Items.Count;
+                        HashSet<ObjectId> keep = new HashSet<ObjectId>();
+                        if (template != null)
+                        {
+                            HashSet<string> standardKeys = new HashSet<string>(template.Items.Select(i => i.Key));
+                            keep.UnionWith(session.Items.Where(i => standardKeys.Contains(i.Key)).Select(i => i.Id));
+                            notes.Add($"{keep.Count} standard style(s) kept");
+                        }
+                        OpResult p = StyleOperations.DeepPurge(session, i => true, keep, o.RepeatPurge);
                         RecordResult(p);
+                        session.Reload();
+                        r.Deleted += countBefore - session.Items.Count;
                     }
 
                     if (failures.Count > 0)
@@ -196,30 +206,48 @@ namespace C3DProTools
                         notes.Add("Drawing not saved because a required step failed.");
                         return r;
                     }
-                    if (o.Overwrite)
-                    {
-                        target = path;
-                        File.Copy(path, Path.ChangeExtension(path, ".bak"), true);
-                    }
+                    before.RequirePreserved(StyleBatchIntegrity.Read(db));
+                    r.StylesAfter = session.Items.Count;
+                    if (r.StylesBefore + r.Imported - r.Merged - r.Deleted != r.StylesAfter)
+                        throw new InvalidOperationException("Style counts do not match the batch report; drawing not saved.");
+                    if (o.Overwrite) target = path;
                     else
                     {
-                        // SaveAs replaces an existing file without asking: never let a copy land on its own source.
                         if (string.IsNullOrEmpty(target) || string.Equals(Path.GetFullPath(target), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
                             throw new InvalidOperationException("The copy would replace the drawing itself; choose another output folder.");
                         Directory.CreateDirectory(Path.GetDirectoryName(target));
                     }
+                    // Save to a sibling first. A failed SaveAs cannot truncate the source or an existing output.
+                    staging = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target)), ".c3dpro-" + Guid.NewGuid().ToString("N") + ".dwg");
                     status("Saving...");
-                    db.SaveAs(target, DwgVersion.Current);
+                    db.SaveAs(staging, DwgVersion.Current);
+                    if (o.Overwrite) File.Replace(staging, path, Path.ChangeExtension(path, ".bak"));
+                    else File.Move(staging, target, true);
+                    staging = null;
+                    r.Output = target;
                     r.Status = hasProblems ? "Done with problems" : "Done";
                 }
                 catch (Exception ex)
                 {
-                    r.Status = "Failed: " + ex.Message;
-                    notes.Add(ex.Message);
+                    bool inaccessible = !loaded && (ex is IOException io && (io.HResult & 0xffff) is 32 or 33
+                        || ex is UnauthorizedAccessException
+                        || ex is Autodesk.AutoCAD.Runtime.Exception ae && (ae.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.FileAccessErr
+                            || ae.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.FileSharingViolation));
+                    r.Status = inaccessible ? "Skipped" : "Failed: " + ex.Message;
+                    notes.Add(inaccessible ? "open elsewhere/read-only: " + ex.Message : ex.Message);
                 }
                 finally
                 {
                     HostApplicationServices.WorkingDatabase = previous;
+                    if (!r.Status.StartsWith("Done", StringComparison.Ordinal))
+                    {
+                        r.Imported = r.Merged = r.Renamed = r.Deleted = 0;
+                        r.StylesAfter = r.StylesBefore;
+                    }
+                    if (staging != null)
+                    {
+                        try { File.Delete(staging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    }
                     r.Note = string.Join("; ", notes);
                     mappingTemplate?.Dispose();
                 }
