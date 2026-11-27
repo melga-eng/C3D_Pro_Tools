@@ -182,10 +182,48 @@ public sealed class ClashMatrixFixture : AddInPlugin
     {
         var nets = new HashSet<string>(MatrixDefinition.Keys((string)request.Attribute("Networks") ?? "*"), StringComparer.OrdinalIgnoreCase);
         var x = new XElement("RunWindow");
+        // A model put in its folder but not appended (what happened with LV): a copy of the Fence Light model under a new name.
+        string folder = Path.GetDirectoryName(doc.FileName);
+        string fence = Directory.GetFiles(folder, "*-350401.nwc", SearchOption.AllDirectories).FirstOrDefault();
+        if (fence != null) File.Copy(fence, Path.Combine(Path.GetDirectoryName(fence), "TEST-NOT-APPENDED-350499.nwc"), true);
         using (var form = new FormClashRun())
         {
             form.ShowInTaskbar = false; form.Show(); form.Fill(); System.Windows.Forms.Application.DoEvents();
             BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic;
+            string Status() => ((System.Windows.Forms.Label)typeof(FormClashRun).GetField("_status", f).GetValue(form)).Text;
+            void Shot(string name)
+            {
+                form.ClientSize = new Size(1100, 720); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+                using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), name + ".png")); }
+            }
+            // 1. The missing-model warning, then "Append them" (2026-11-27: LV was in its folder, not in the NWF).
+            var missing = (List<string>)typeof(FormClashRun).GetField("_missing", f).GetValue(form);
+            x.Add(new XElement("MissingBefore", missing.Select(m => new XElement("File", m))));
+            Shot("RunClashTests-warning");
+            if (missing.Count > 0)
+            {
+                typeof(FormClashRun).GetMethod("AppendMissing", f).Invoke(form, null);
+                x.Add(new XElement("AppendStatus", Status()));
+                x.Add(new XElement("MissingAfter", ((List<string>)typeof(FormClashRun).GetField("_missing", f).GetValue(form)).Select(m => new XElement("File", m))));
+            }
+            // 2. The Search sets page: what each set finds; edit the LV set's text (adding a second text) and save.
+            var tabs = (System.Windows.Forms.TabControl)typeof(FormClashRun).GetField("_tabs", f).GetValue(form);
+            tabs.SelectedIndex = 1; System.Windows.Forms.Application.DoEvents();
+            var setRows = (List<MatrixEngine.SetRow>)typeof(FormClashRun).GetField("_setRows", f).GetValue(form);
+            x.Add(new XElement("Sets", new XAttribute("Status", Status()), setRows.Select(r => new XElement("Set", new XAttribute("Name", r.Set), new XAttribute("LooksIn", r.LooksIn),
+                new XAttribute("LooksFor", r.LooksFor), new XAttribute("Editable", r.Editable), new XAttribute("Items", r.Items), new XAttribute("Models", r.Models)))));
+            Shot("RunClashTests-sets");
+            int lv = setRows.FindIndex(r => r.Set.StartsWith("DRY-02 LV", StringComparison.OrdinalIgnoreCase));
+            if (lv >= 0)
+            {
+                setRows[lv].LooksFor = setRows[lv].Original + ";FCC-ZZ-MOD-EL-XX-LVTEST";
+                typeof(FormClashRun).GetMethod("SetEdited", f).Invoke(form, new object[] { lv });
+                x.Add(new XElement("EditCheck", Status()));
+                typeof(FormClashRun).GetMethod("SaveSets", f).Invoke(form, null);
+                var after = ((List<MatrixEngine.SetRow>)typeof(FormClashRun).GetField("_setRows", f).GetValue(form)).Single(r => r.Set.StartsWith("DRY-02 LV", StringComparison.OrdinalIgnoreCase));
+                x.Add(new XElement("EditSaved", new XAttribute("Status", Status()), new XAttribute("LooksFor", after.LooksFor), new XAttribute("Items", after.Items), new XAttribute("Models", after.Models)));
+            }
+            tabs.SelectedIndex = 0; System.Windows.Forms.Application.DoEvents();
             var list = (System.Windows.Forms.CheckedListBox)typeof(FormClashRun).GetField("_networks", f).GetValue(form);
             x.Add(new XElement("Networks", list.Items.Cast<object>().Select(i => new XElement("Network", i.ToString()))));
             for (int i = 0; i < list.Items.Count; i++)

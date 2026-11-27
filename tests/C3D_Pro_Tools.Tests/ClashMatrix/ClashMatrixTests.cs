@@ -219,3 +219,46 @@ public sealed class ClashMatrixTests : IDisposable
     public void A_tests_network_comes_from_its_name(string name, string network) =>
         Assert.Equal(network, TestNames.NetworkOf(name));
 }
+
+public sealed class RunClashTestsModelFileTests
+{
+    // The LV model the user added on 2026-11-27 without appending it (all LV tests found nothing).
+    [Fact]
+    public void A_model_in_the_folder_but_not_in_the_nwf_is_missing()
+    {
+        var disk = new[] { @"01-Dry Networks (Central)\01-MV\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc", @"01-Dry Networks (Central)\02-LV\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-450303.nwc" };
+        var loaded = new[] { @"D:\P\01-Dry Networks (Central)\01-MV\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc" };
+        Assert.Equal(new[] { disk[1] }, ModelFiles.Missing(@"D:\P", disk, loaded));
+    }
+
+    [Fact]
+    public void A_dwg_loaded_in_the_nwf_covers_its_nwc_cache() =>
+        Assert.Empty(ModelFiles.Missing(@"D:\P", new[] { @"03-Existing\Demolish_Clouds.nwc" }, new[] { @"D:\P\03-Existing\Demolish_Clouds.dwg" }));
+
+    [Fact]   // review finding: an older revision loaded from another folder does not hide the current file
+    public void A_same_named_model_in_another_folder_does_not_count() =>
+        Assert.Single(ModelFiles.Missing(@"D:\P", new[] { @"02-LV\A-450303.nwc" }, new[] { @"D:\P\_Old\A-450303.nwc" }));
+
+    [Theory]
+    [InlineData(@"02-LV\A-450303.nwc", true)]
+    [InlineData(@"05-Civil\A-008756.nwd", true)]
+    [InlineData(@"02-LV\A-450303.dwg", false)]
+    [InlineData(@"_Archive\20261126\A-450303.nwc", false)]
+    [InlineData(@"00-Clash Matrix\State\x.nwc", false)]
+    [InlineData(@"KSIA-Clash Matrix_backup_20261126-0959.nwd", false)]
+    public void Only_live_model_files_count(string path, bool expected) => Assert.Equal(expected, ModelFiles.IsModelFile(path));
+
+    [Fact]
+    public void Set_text_lists_includes_then_excluded_layers()
+    {
+        Assert.Equal("FCC-ZZ-MOD-EL-XX-4602;FCC-ZZ-MOD-EL-XX-MVDB", ModelFiles.SetText(new[] { "FCC-ZZ-MOD-EL-XX-4602", "FCC-ZZ-MOD-EL-XX-MVDB" }, new string[0]));
+        Assert.Equal("FCC-ZZ-MOD-EL-XX-048491|!SwdrPipe", ModelFiles.SetText(new[] { "FCC-ZZ-MOD-EL-XX-048491" }, new[] { "SwdrPipe", "SwdrPipe" }));
+        // The text round-trips through the matrix's own pattern reader.
+        var p = SearchPatterns.Parse(ModelFiles.SetText(new[] { "A", "B" }, new[] { "L1" }));
+        Assert.Equal(new[] { "A", "B" }, p.Includes); Assert.Equal(new[] { "L1" }, p.ExcludedLayers);
+    }
+
+    [Fact]
+    public void Short_names_keep_the_document_number() =>
+        Assert.Equal("XX-460204", ModelFiles.Short(@"C:\a\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc"));
+}
