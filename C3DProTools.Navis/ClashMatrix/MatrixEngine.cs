@@ -328,7 +328,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 .Where(p => !p.Equals(doc.FileName, StringComparison.OrdinalIgnoreCase))
                 .Select(p => ProjectFiles.Relative(p, project)).Where(ModelFiles.IsModelFile).ToList();
             var loaded = doc.Models.SelectMany(m => new[] { m.FileName, m.SourceFileName });
-            return ModelFiles.Missing(onDisk, loaded);
+            return ModelFiles.Missing(project, onDisk, loaded);
         }
 
         /// <summary>Appends model files (relative to the NWF's folder) to the open model.</summary>
@@ -414,11 +414,21 @@ namespace C3DProTools.Navis.ClashMatrix
             }
             if (simple && includes.Count > 0)
             {
-                row.Property = prop; row.Editable = true;
-                row.LooksIn = prop == "SRC" ? "Source file" : prop == "LAYER" ? "Layer" : "Name";
-                row.LooksFor = ModelFiles.SetText(includes, excluded);
+                string text = ModelFiles.SetText(includes, excluded);
+                // Editable only when rebuilding from the text gives exactly this search (review finding: AND groups, a search
+                // limited to one model or other options would otherwise change meaning on Save).
+                bool same = false;
+                try { same = search.ValueEquals(Search(new MatrixSet { Key = "check", Name = "check", Property = prop, Patterns = text })); } catch (Exception) { }
+                if (same)
+                {
+                    row.Property = prop; row.Editable = true;
+                    row.LooksIn = prop == "SRC" ? "Source file" : prop == "LAYER" ? "Layer" : "Name";
+                    row.LooksFor = text;
+                    return;
+                }
+                simple = false;
             }
-            else { row.LooksIn = "made in Find Items"; row.LooksFor = string.Join("; ", all); }
+            row.LooksIn = "made in Find Items (edit it there)"; row.LooksFor = string.Join("; ", all);
         }
 
         /// <summary>Saves edited set texts: each set's search is rebuilt from its text, same set (Guid, folder, name). One undo step.</summary>

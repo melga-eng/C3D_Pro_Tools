@@ -25,13 +25,15 @@ namespace C3DProTools.Navis.ClashMatrix
         }
 
         /// <summary>
-        /// The files on disk the model does not load, compared by file name without extension (a DWG appended to the NWF and its
-        /// .nwc cache are the same model; a model loaded from another folder counts as loaded).
+        /// The files on disk (relative to <paramref name="project"/>) the model does not load, compared by folder and file name
+        /// without extension: a DWG appended to the NWF and its .nwc cache beside it are the same model, but a same-named file
+        /// loaded from another folder (an older revision) is not (review finding).
         /// </summary>
-        public static List<string> Missing(IEnumerable<string> onDisk, IEnumerable<string> loaded)
+        public static List<string> Missing(string project, IEnumerable<string> onDisk, IEnumerable<string> loaded)
         {
-            var have = new HashSet<string>(loaded.Where(p => !string.IsNullOrEmpty(p)).Select(p => Path.GetFileNameWithoutExtension(p)), StringComparer.OrdinalIgnoreCase);
-            return onDisk.Where(p => !have.Contains(Path.GetFileNameWithoutExtension(p))).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+            string Key(string full) { full = Path.GetFullPath(full); return Path.Combine(Path.GetDirectoryName(full), Path.GetFileNameWithoutExtension(full)); }
+            var have = new HashSet<string>(loaded.Where(p => !string.IsNullOrEmpty(p)).Select(p => { try { return Key(p); } catch (Exception) { return ""; } }), StringComparer.OrdinalIgnoreCase);
+            return onDisk.Where(p => !have.Contains(Key(Path.Combine(project, p)))).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         /// <summary>A search set's text on the Sets page: the looked-for values with ";" between, then "|!" and the excluded layers.</summary>

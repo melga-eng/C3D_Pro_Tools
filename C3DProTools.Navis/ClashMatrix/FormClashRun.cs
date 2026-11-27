@@ -51,6 +51,7 @@ namespace C3DProTools.Navis.ClashMatrix
         };
         private List<MatrixEngine.SetRow> _setRows = new List<MatrixEngine.SetRow>();
         private bool _setsLoaded;
+        private string _setsFile = "";   // the model the Sets table was read from (review finding: never save it into another one)
         private bool _busy;
 
         private sealed class NetworkItem
@@ -101,7 +102,17 @@ namespace C3DProTools.Navis.ClashMatrix
             _networks.ItemCheck += (s, e) => BeginInvoke((Action)ShowCount);
             _hard.CheckedChanged += (s, e) => ShowCount();
             _clearance.CheckedChanged += (s, e) => ShowCount();
-            Activated += (s, e) => { if (!_busy && NavisApp.ActiveDocument != null) try { Fill(false); } catch (Exception) { } };
+            Activated += (s, e) =>
+            {
+                if (_busy || NavisApp.ActiveDocument == null) return;
+                try
+                {
+                    Fill(false);
+                    if (_setsLoaded && !string.Equals(_setsFile, NavisApp.ActiveDocument.FileName ?? "", StringComparison.OrdinalIgnoreCase))
+                    { _setsLoaded = false; if (_tabs.SelectedIndex == 1) LoadSets(); }
+                }
+                catch (Exception) { }
+            };
             FormClosing += (s, e) => { if (_busy) e.Cancel = true; else SaveSettings(); };
         }
 
@@ -447,6 +458,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 UseWaitCursor = true;
                 Say("Reading the search sets and what they find…");
                 _setRows = MatrixEngine.ReadSets(Doc);
+                _setsFile = Doc.FileName ?? "";
                 _sets.DataSource = null;
                 _sets.DataSource = _setRows;
                 _setsLoaded = true;
@@ -483,6 +495,8 @@ namespace C3DProTools.Navis.ClashMatrix
         {
             if (_busy) return;
             _sets.EndEdit();
+            if (!string.Equals(_setsFile, Doc.FileName ?? "", StringComparison.OrdinalIgnoreCase))
+            { LoadSets(); Say("Another model is open now: the sets were read again from it and nothing was saved. Make the change again.", true); return; }
             var changed = _setRows.Where(r => r.Editable && r.LooksFor != r.Original).ToList();
             if (changed.Count == 0) { Say("No set text was changed."); return; }
             foreach (var r in changed)
