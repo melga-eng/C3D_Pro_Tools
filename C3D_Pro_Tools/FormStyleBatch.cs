@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows.Forms;
-using AcadCoreApp = Autodesk.AutoCAD.ApplicationServices.Core.Application;
 using Label = System.Windows.Forms.Label;
 
 namespace C3DProTools
@@ -64,7 +63,7 @@ namespace C3DProTools
             pick.Controls.Add(_txtFolder, 0, 0);
             pick.Controls.Add(StyleUi.Secondary("Browse…", (s, e) => BrowseFolder(_txtFolder)), 1, 0);
             pick.Controls.Add(_chkSub, 2, 0);
-            pick.Controls.Add(StyleUi.Primary("Find drawings", (s, e) => FindFiles()), 3, 0);
+            pick.Controls.Add(StyleUi.Primary("Add folder", (s, e) => FindFiles()), 3, 0);
             Panel drawingsBody = new Panel();
             drawingsBody.Controls.Add(_files);
             drawingsBody.Controls.Add(StyleUi.Row(
@@ -147,7 +146,26 @@ namespace C3DProTools
             _rbOverwrite.Checked = settings.BatchOverwrite;
             _rbFolder.Checked = !settings.BatchOverwrite;
             _txtOutput.Text = settings.BatchOutputFolder ?? "";
-            if (Directory.Exists(_txtFolder.Text)) FindFiles();
+            if (settings.Batch != null)
+            {
+                var saved = settings.Batch;
+                var o = saved.Options ?? new BatchOptions();
+                _txtFolder.Text = settings.BatchFolder;
+                _chkSub.Checked = saved.IncludeSubfolders;
+                _chkImport.Checked = o.ImportMissing;
+                _chkUpdate.Checked = o.OverwriteFromTemplate;
+                _chkMapping.Checked = o.ApplyMapping;
+                _chkDuplicates.Checked = o.MergeDuplicates;
+                _chkRename.Checked = o.Rename && !rule.IsEmpty;
+                _chkPurge.Checked = o.DeleteUnused;
+                _txtTemplate.Text = o.TemplatePath;
+                _txtMapping.Text = o.MappingPath;
+                _rbOverwrite.Checked = o.Overwrite;
+                _rbFolder.Checked = !o.Overwrite;
+                _txtOutput.Text = o.OutputFolder;
+                foreach (string f in saved.Files ?? new List<string>()) AddFile(f);
+            }
+            else if (Directory.Exists(_txtFolder.Text)) FindFiles();
         }
 
         private static CheckBox Step(string text) => new CheckBox { Text = text, AutoSize = true, Margin = new Padding(3, 5, 3, 3) };
@@ -168,16 +186,20 @@ namespace C3DProTools
         {
             string folder = _txtFolder.Text.Trim();
             if (!Directory.Exists(folder)) { _status.Text = "Folder not found."; return; }
-            SearchOption opt = _chkSub.Checked ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-            _files.BeginUpdate();
-            _files.Items.Clear();
-            foreach (string f in Directory.EnumerateFiles(folder, "*.dwg", opt).OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) AddFile(f);
-            _files.EndUpdate();
-            _status.Text = $"{_files.Items.Count} drawing(s) found.";
+            try
+            {
+                var settings = new StyleBatchSettings { Folder = folder, IncludeSubfolders = _chkSub.Checked };
+                _files.BeginUpdate();
+                foreach (string f in settings.DrawingFiles()) AddFile(f);
+                _status.Text = $"{_files.Items.Count} drawing(s) listed.";
+            }
+            catch (Exception ex) { _status.Text = ex.Message; }
+            finally { _files.EndUpdate(); }
         }
 
         private void AddFile(string path)
         {
+            path = Path.GetFullPath(path);
             if (_files.Items.Cast<ListViewItem>().Any(i => string.Equals((string)i.Tag, path, StringComparison.OrdinalIgnoreCase))) return;
             _files.Items.Add(new ListViewItem(new[] { Path.GetFileName(path), Path.GetDirectoryName(path), "", "", "", "", "", "" }) { Tag = path, Checked = true });
         }
@@ -202,108 +224,73 @@ namespace C3DProTools
                 if (ofd.ShowDialog(this) == DialogResult.OK) target.Text = ofd.FileName;
         }
 
+        private StyleBatchSettings Choices() => new StyleBatchSettings
+        {
+            // The checked list is the exact run: do not re-expand Folder and include unchecked drawings.
+            Files = _files.Items.Cast<ListViewItem>().Where(i => i.Checked).Select(i => (string)i.Tag).ToList(),
+            IncludeSubfolders = _chkSub.Checked,
+            Options = new BatchOptions
+            {
+                ImportMissing = _chkImport.Checked, OverwriteFromTemplate = _chkUpdate.Checked, ApplyMapping = _chkMapping.Checked,
+                MergeDuplicates = _chkDuplicates.Checked, Rename = _chkRename.Checked, DeleteUnused = _chkPurge.Checked,
+                TemplatePath = _txtTemplate.Text.Trim(), MappingPath = _txtMapping.Text.Trim(), Rule = _rule.Clone(),
+                Overwrite = _rbOverwrite.Checked, OutputFolder = _txtOutput.Text.Trim()
+            }
+        };
+
         private void SaveChoices()
         {
+            _settings.Batch = Choices();
+            // Remember the folder picker separately from the exact checked list.
             _settings.BatchFolder = _txtFolder.Text.Trim();
-            _settings.BatchSubfolders = _chkSub.Checked;
-            _settings.BatchImportMissing = _chkImport.Checked;
-            _settings.BatchOverwriteFromTemplate = _chkUpdate.Checked;
-            _settings.BatchApplyMapping = _chkMapping.Checked;
-            _settings.BatchMergeDuplicates = _chkDuplicates.Checked;
-            _settings.BatchRename = _chkRename.Checked;
-            _settings.BatchDeleteUnused = _chkPurge.Checked;
-            _settings.BatchOverwrite = _rbOverwrite.Checked;
-            _settings.BatchOutputFolder = _txtOutput.Text.Trim();
-            _settings.MappingPath = _txtMapping.Text.Trim();
-            if (_txtTemplate.Text.Trim().Length > 0) _settings.TemplatePath = _txtTemplate.Text.Trim();
+            _settings.Save();
         }
 
         private async void Run()
         {
+            StyleBatchSettings settings = Choices();
             List<ListViewItem> rows = _files.Items.Cast<ListViewItem>().Where(i => i.Checked).ToList();
-            if (rows.Count == 0) { _status.Text = "Tick the drawings to process."; return; }
-            BatchOptions o = new BatchOptions
-            {
-                ImportMissing = _chkImport.Checked, OverwriteFromTemplate = _chkUpdate.Checked, ApplyMapping = _chkMapping.Checked,
-                MergeDuplicates = _chkDuplicates.Checked, Rename = _chkRename.Checked, DeleteUnused = _chkPurge.Checked,
-                TemplatePath = _txtTemplate.Text.Trim(), MappingPath = _txtMapping.Text.Trim(), Rule = _rule,
-                Overwrite = _rbOverwrite.Checked, OutputFolder = _txtOutput.Text.Trim()
-            };
-            if (!(o.ImportMissing || o.OverwriteFromTemplate || o.ApplyMapping || o.MergeDuplicates || o.Rename || o.DeleteUnused)) { _status.Text = "Tick at least one step."; return; }
-            if ((o.ImportMissing || o.OverwriteFromTemplate) && !File.Exists(o.TemplatePath)) { _status.Text = "The template file is needed for the template steps."; return; }
-            if (o.ApplyMapping && !File.Exists(o.MappingPath)) { _status.Text = "The mapping file is needed for the mapping step."; return; }
-            if (!o.Overwrite && o.OutputFolder.Length == 0) { _status.Text = "Choose the output folder."; return; }
-            BatchTargetPlan targets = null;
-            if (!o.Overwrite)
-            {
-                targets = BatchTargets.Plan(rows.Select(r => (string)r.Tag).ToList(), o.OutputFolder);
-                if (!targets.Ok)
-                {
-                    MessageBox.Show(this, "No drawing was processed:\n\n" + string.Join("\n", targets.Problems.Take(8)) + (targets.Problems.Count > 8 ? $"\n…and {targets.Problems.Count - 8} more." : ""),
-                        "Batch processor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    _status.Text = "The copies' paths clash; choose another output folder.";
-                    return;
-                }
-            }
+            BatchTargetPlan targets;
+            try { targets = settings.Validate(settings.DrawingFiles()); }
+            catch (Exception ex) { _status.Text = ex.Message; return; }
+            BatchOptions o = settings.Options;
             string warning = o.Overwrite ? "Each drawing will be saved over (a .bak copy is kept next to it)."
-                : $"Copies will be saved into {o.OutputFolder}, keeping their subfolders." + (targets.Existing > 0 ? $"\n{targets.Existing} copy(ies) already there will be replaced." : "");
+                : $"Copies will be saved into {o.OutputFolder}, keeping their subfolders." + (targets.Existing > 0 ? $"\n{targets.Existing} existing copy(ies) will be replaced." : "");
             if (MessageBox.Show(this, $"Process {rows.Count} drawing(s)?\n\n{warning}", "Batch processor", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             SaveChoices();
-
-            HashSet<string> open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (Autodesk.AutoCAD.ApplicationServices.Document d in AcadCoreApp.DocumentManager) open.Add(d.Name);
-
-            StyleTemplate template = null;
-            List<StyleMapEntry> mapping = null;
-            try
-            {
-                if (o.ImportMissing || o.OverwriteFromTemplate) template = new StyleTemplate(o.TemplatePath);
-                if (o.ApplyMapping) mapping = StyleOperations.LoadMapping(o.MappingPath);
-            }
-            catch (Exception ex) { template?.Dispose(); _status.Text = "Could not read the template or mapping: " + ex.Message; return; }
-
             _running = true;
             _stop = false;
-            // Only Stop (and Close, which stops) stay live while the drawings are processed.
-            _body.Enabled = false;
-            _btnRun.Enabled = false;
-            _btnExport.Enabled = false;
+            _body.Enabled = _btnRun.Enabled = _btnExport.Enabled = false;
             _btnStop.Enabled = true;
             _progress.Maximum = rows.Count;
             _progress.Value = 0;
-            int done = 0, failed = 0;
+            foreach (ListViewItem row in rows)
+                for (int c = 2; c < row.SubItems.Count; c++) row.SubItems[c].Text = "";
+            int done = 0, failed = 0, skipped = 0;
             try
             {
-                foreach (ListViewItem row in rows)
+                // No worker thread: Autodesk API calls remain on Civil 3D's main thread.
+                await System.Threading.Tasks.Task.Delay(1);
+                foreach (BatchFileResult r in StyleBatchOperation.Run(settings, s => { _status.Text = s; _status.Refresh(); }, () => _stop))
                 {
-                    if (_stop) break;
-                    string path = (string)row.Tag;
+                    ListViewItem row = rows.First(i => string.Equals((string)i.Tag, r.File, StringComparison.OrdinalIgnoreCase));
                     row.EnsureVisible();
-                    if (open.Contains(path)) { Fill(row, new BatchFileResult { Status = "Skipped", Note = "Open in Civil 3D" }); continue; }
-                    row.SubItems[2].Text = "Working…";
-                    // Between drawings the window takes its messages (Stop, repaint). A short delay rather than Task.Yield,
-                    // which would queue ahead of mouse input so Stop could not be clicked.
-                    await System.Threading.Tasks.Task.Delay(1);
-                    BatchFileResult r = StyleBatch.Process(path, targets?.Targets[Path.GetFullPath(path)], o, template, mapping, s => { _status.Text = $"{Path.GetFileName(path)}: {s}"; _status.Refresh(); });
                     Fill(row, r);
-                    if (r.Status.StartsWith("Done")) done++; else failed++;
+                    if (r.Status.StartsWith("Done")) done++;
+                    else if (r.Status == "Skipped") skipped++;
+                    else failed++;
                     _progress.Value++;
+                    await System.Threading.Tasks.Task.Delay(1); // Stop and repaint between drawings
                 }
+                _status.Text = $"Finished: {done} done, {skipped} skipped, {failed} failed" + (_stop ? " (stopped)." : ".");
             }
-            catch (Exception ex)
-            {
-                _status.Text = "The batch stopped: " + ex.Message;
-            }
+            catch (Exception ex) { _status.Text = "The batch stopped: " + ex.Message; }
             finally
             {
-                template?.Dispose();
                 _running = false;
-                _body.Enabled = true;
-                _btnRun.Enabled = true;
-                _btnExport.Enabled = true;
+                _body.Enabled = _btnRun.Enabled = _btnExport.Enabled = true;
                 _btnStop.Enabled = false;
             }
-            _status.Text = $"Finished: {done} done, {failed} failed" + (_stop ? " (stopped)." : ".");
         }
 
         private static void Fill(ListViewItem row, BatchFileResult r)
@@ -324,7 +311,7 @@ namespace C3DProTools
                 if (sfd.ShowDialog(this) != DialogResult.OK) return;
                 StringBuilder sb = new StringBuilder("Drawing,Folder,Result,Imported,Merged,Renamed,Deleted,Note\r\n");
                 foreach (ListViewItem i in _files.Items)
-                    sb.AppendLine(string.Join(",", i.SubItems.Cast<ListViewItem.ListViewSubItem>().Select(s => s.Text.Contains(",") ? "\"" + s.Text.Replace("\"", "\"\"") + "\"" : s.Text)));
+                    sb.AppendLine(string.Join(",", i.SubItems.Cast<ListViewItem.ListViewSubItem>().Select(s => BatchFileResult.CsvCell(s.Text))));
                 try { File.WriteAllText(sfd.FileName, sb.ToString(), new UTF8Encoding(true)); }
                 catch (IOException ex) { MessageBox.Show(this, ex.Message, "Export", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
