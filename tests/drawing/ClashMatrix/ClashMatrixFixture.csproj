@@ -2,6 +2,7 @@
   <PropertyGroup><TargetFramework>net48</TargetFramework><PlatformTarget>x64</PlatformTarget><LangVersion>latest</LangVersion><UseWindowsForms>true</UseWindowsForms><Navisworks2026Dir>C:\Program Files\Autodesk\Navisworks Manage 2026\</Navisworks2026Dir></PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\..\C3DProTools.Navis\ClashMatrix\**\*.cs" Exclude="..\..\..\C3DProTools.Navis\ClashMatrix\ClashMatrixCommand.cs" Link="ClashMatrix\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\..\..\Shared\C3DProLogger.cs" Link="Shared\C3DProLogger.cs" />
     <EmbeddedResource Include="..\..\..\C3DProTools.Navis\ClashMatrix\Templates\KSIA-Central.tsv" LogicalName="ClashMatrix.KSIA-Central.tsv" />
     <Reference Include="Autodesk.Navisworks.Api"><HintPath>$(Navisworks2026Dir)Autodesk.Navisworks.Api.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Autodesk.Navisworks.Clash"><HintPath>$(Navisworks2026Dir)Autodesk.Navisworks.Clash.dll</HintPath><Private>false</Private></Reference>

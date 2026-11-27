@@ -6,7 +6,7 @@ using Autodesk.Navisworks.Api.Plugins;
 
 namespace C3DProTools.Navis.ClashMatrix
 {
-    [Plugin("C3DProTools.ClashMatrix", "C3DPro", DisplayName = "Clash Matrix", ToolTip = "Update model files, maintain the Excel clash matrix and run tests by network")]
+    [Plugin("C3DProTools.ClashMatrix", "C3DPro", DisplayName = "Run Clash Tests", ToolTip = "Run the clash tests of chosen networks")]
     [AddInPlugin(AddInLocation.None)]
     public sealed class ClashMatrixCommand : AddInPlugin
     {
@@ -27,12 +27,17 @@ namespace C3DProTools.Navis.ClashMatrix
                 return 1;
             }
         }
+        private static FormClashRun _form;
+
+        /// <summary>Opens (or brings back) the Run Clash Tests window.</summary>
         public static void ShowWindow()
         {
             var doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
-            if (doc == null || doc.IsClear || !string.Equals(Path.GetExtension(doc.FileName), ".nwf", StringComparison.OrdinalIgnoreCase))
-            { System.Windows.Forms.MessageBox.Show("Open and save the clash project NWF first.", "Clash Matrix"); return; }
-            using (var form = new FormClashMatrix(doc)) form.ShowDialog();
+            if (doc == null || doc.IsClear) { System.Windows.Forms.MessageBox.Show("Open the clash model first.", "Run Clash Tests"); return; }
+            if (_form == null || _form.IsDisposed) _form = new FormClashRun();
+            _form.Show();
+            _form.Activate();
+            _form.Fill();
         }
     }
 }

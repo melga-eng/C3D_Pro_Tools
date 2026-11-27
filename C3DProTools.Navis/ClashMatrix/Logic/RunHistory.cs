@@ -74,6 +74,17 @@ namespace C3DProTools.Navis.ClashMatrix
             });
         }
     }
+    /// <summary>The simple Run window (2026-11-27): which network a clash test belongs to, from its name alone, so a run needs no Excel.</summary>
+    public static class TestNames
+    {
+        public const string Other = "Other tests";
+        /// <summary>"04 ICT | A_ICT vs PR-Storm Drainage" is network "04 ICT"; a name without " | " is <see cref="Other"/>.</summary>
+        public static string NetworkOf(string name)
+        {
+            int at = (name ?? "").IndexOf(" | ", StringComparison.Ordinal);
+            return at > 0 ? name.Substring(0, at).Trim() : Other;
+        }
+    }
     public sealed class MatrixRunOptions
     {
         public List<string> Networks { get; set; } = new List<string>();

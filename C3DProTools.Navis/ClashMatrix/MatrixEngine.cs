@@ -315,6 +315,44 @@ namespace C3DProTools.Navis.ClashMatrix
             progress?.Invoke(rows.Count, jobs.Count, rows.Count == jobs.Count ? "Finished" : "Cancelled between tests");
             return rows;
         }
+        /// <summary>Every clash test in the model, in folders too.</summary>
+        public static List<ClashTest> AllTests(Document doc) => Tests(doc.GetClash().TestsData.Value.TestsRoot).ToList();
+
+        /// <summary>
+        /// Runs the given clash tests as they are in the model (the simple Run window, 2026-11-27: no Excel, no matrix check).
+        /// Reviewed statuses and comments are kept by Navisworks; nothing is saved.
+        /// </summary>
+        public static List<MatrixRunRow> RunTests(Document doc, IList<Guid> ids, Action<int, int, string> progress = null, Func<bool> cancelled = null)
+        {
+            var rows = new List<MatrixRunRow>(); var data = doc.GetClash().TestsData;
+            foreach (Guid id in ids)
+            {
+                if (cancelled?.Invoke() == true) break;
+                var row = new MatrixRunRow();
+                var watch = Stopwatch.StartNew();
+                try
+                {
+                    var test = data.ResolveGuid(id) as ClashTest ?? throw new InvalidOperationException("The test is no longer in the model.");
+                    row.Test = test.DisplayName; row.Network = TestNames.NetworkOf(test.DisplayName);
+                    row.Type = test.TestType == ClashTestType.Clearance ? "Clearance" : "Hard"; row.ToleranceMm = Math.Round(test.Tolerance * 1000, 1);
+                    progress?.Invoke(rows.Count, ids.Count, test.DisplayName);
+                    if (test.SelectionA.Selection.GetSelectedItems(doc).Count == 0) throw new InvalidOperationException("Side A finds nothing: its search set is empty or missing.");
+                    if (test.SelectionB.Selection.GetSelectedItems(doc).Count == 0) throw new InvalidOperationException("Side B finds nothing: its search set is empty or missing.");
+                    data.TestsRunTest(test);
+                    test = data.ResolveGuid(id) as ClashTest ?? throw new InvalidOperationException("The test could not be read back after running.");
+                    foreach (var r in Results(test))
+                    {
+                        row.Total++;
+                        switch (r.Status) { case ClashResultStatus.New: row.New++; break; case ClashResultStatus.Active: row.Active++; break; case ClashResultStatus.Reviewed: row.Reviewed++; break; case ClashResultStatus.Approved: row.Approved++; break; case ClashResultStatus.Resolved: row.Resolved++; break; }
+                    }
+                }
+                catch (Exception ex) { row.Error = ex.Message; }
+                row.Seconds = watch.Elapsed.TotalSeconds; rows.Add(row);
+            }
+            progress?.Invoke(rows.Count, ids.Count, rows.Count == ids.Count ? "Finished" : "Stopped");
+            return rows;
+        }
+
         public static IEnumerable<ClashResult> Results(GroupItem group)
         {
             foreach (SavedItem item in group.Children)

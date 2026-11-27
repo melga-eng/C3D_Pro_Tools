@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -28,6 +29,18 @@ namespace C3DProTools.Navis.ClashMatrix
             if (operation == "profile")
             {
                 string path = (string)settings.Attribute("Output"); ModelProfile.Write(path, MatrixEngine.Profile(doc)); return new XElement("Profiled", new XAttribute("Path", path));
+            }
+            if (operation == "runtests")
+            {
+                // The Run Clash Tests window's run, without the window: the model's own tests of the chosen networks, no Excel.
+                var nets = new HashSet<string>(MatrixDefinition.Keys((string)settings.Attribute("Networks") ?? "*"), StringComparer.OrdinalIgnoreCase);
+                bool hard = (bool?)settings.Attribute("Hard") ?? true, clearance = (bool?)settings.Attribute("Clearance") ?? true;
+                var chosen = MatrixEngine.AllTests(doc).Where(t => (nets.Contains("*") || nets.Contains(TestNames.NetworkOf(t.DisplayName))) &&
+                                                                   (t.TestType == Autodesk.Navisworks.Api.Clash.ClashTestType.Clearance ? clearance : hard)).Select(t => t.Guid).ToList();
+                var rows = MatrixEngine.RunTests(doc, chosen);
+                return new XElement("Run", new XAttribute("Tests", rows.Count), new XAttribute("Errors", rows.Count(r => r.Error.Length > 0)),
+                    rows.Select(r => new XElement("Test", new XAttribute("Name", r.Test), new XAttribute("Network", r.Network), new XAttribute("Type", r.Type),
+                        new XAttribute("Total", r.Total), new XAttribute("New", r.New), new XAttribute("Seconds", Math.Round(r.Seconds, 1)), new XAttribute("Error", r.Error))));
             }
             MatrixEngine.RequireProject(doc, project);
             var matrix = MatrixWorkbook.Read(workbook);

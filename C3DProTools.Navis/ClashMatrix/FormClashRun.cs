@@ -1,0 +1,330 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using System.Xml.Linq;
+using Autodesk.Navisworks.Api;
+using Autodesk.Navisworks.Api.Clash;
+using Color = System.Drawing.Color;
+using NavisApp = Autodesk.Navisworks.Api.Application;
+
+namespace C3DProTools.Navis.ClashMatrix
+{
+    /// <summary>
+    /// Run Clash Tests (2026-11-27, your request: "I want to run clash tests, and everything to be clear"): tick networks and
+    /// test types, Run, see the clash counts, review in Clash Detective. Runs the tests already in the model; no Excel. Making
+    /// the tests from the clash matrix is a one-time set-up link at the bottom.
+    /// </summary>
+    internal sealed class FormClashRun : Form
+    {
+        private static readonly Color Ink = Color.FromArgb(15, 23, 42), Muted = Color.FromArgb(100, 116, 139), Line = Color.FromArgb(226, 232, 240);
+        private static readonly Color Band = Color.FromArgb(30, 41, 59), Accent = Color.FromArgb(37, 99, 235), Page = Color.FromArgb(248, 250, 252);
+        private static readonly string SettingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "C3DProTools", "ClashRun.xml");
+
+        private readonly CheckedListBox _networks = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
+        private readonly CheckBox _hard = new CheckBox { Text = "Hard", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 16, 0) };
+        private readonly CheckBox _clearance = new CheckBox { Text = "Clearance", AutoSize = true, Checked = true, Margin = new Padding(0) };
+        private readonly Label _count = new Label { AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f), Margin = new Padding(0, 12, 0, 0) };
+        private readonly Label _model = new Label { AutoSize = true, ForeColor = Color.FromArgb(203, 213, 225), Margin = new Padding(0, 4, 0, 0) };
+        private readonly DataGridView _results = new DataGridView
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect, BackgroundColor = Color.White, BorderStyle = BorderStyle.FixedSingle, AutoGenerateColumns = false,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize, EnableHeadersVisualStyles = false,
+        };
+        private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoSize = false, ForeColor = Ink, Padding = new Padding(10, 6, 10, 6), BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
+        private Button _run;
+        private List<ClashTest> _tests = new List<ClashTest>();
+        private bool _busy;
+
+        private sealed class NetworkItem
+        {
+            public string Name; public int Tests;
+            public override string ToString() => $"{Name}   ({Tests} tests)";
+        }
+
+        public FormClashRun()
+        {
+            Text = "Run Clash Tests";
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Segoe UI", 9f);
+            BackColor = Page;
+            ClientSize = new Size(1100, 720);
+            MinimumSize = new Size(900, 600);
+            StartPosition = FormStartPosition.CenterScreen;
+
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = new Padding(0) };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+            Control header = Header();
+            root.Controls.Add(header, 0, 0); root.SetColumnSpan(header, 2);
+            root.Controls.Add(ChooseStep(), 0, 1);
+            root.Controls.Add(ResultsStep(), 1, 1);
+            var foot = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 4, 12, 10) };
+            foot.Controls.Add(_status);
+            root.Controls.Add(foot, 0, 2); root.SetColumnSpan(foot, 2);
+            Controls.Add(root);
+
+            _networks.ItemCheck += (s, e) => BeginInvoke((Action)ShowCount);
+            _hard.CheckedChanged += (s, e) => ShowCount();
+            _clearance.CheckedChanged += (s, e) => ShowCount();
+            FormClosing += (s, e) => { if (_busy) e.Cancel = true; else SaveSettings(); };
+        }
+
+        // ---------- layout ----------
+
+        private Control Header()
+        {
+            var band = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, BackColor = Band, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0) };
+            band.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            band.Controls.Add(new Label { Text = "Run Clash Tests", AutoSize = true, ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 14f), Margin = new Padding(0) });
+            band.Controls.Add(_model);
+            return band;
+        }
+
+        private static TableLayoutPanel Card(string number, string title, string hint, Padding margin, out TableLayoutPanel body)
+        {
+            var card = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.White, Margin = margin, Padding = new Padding(14, 12, 14, 12) };
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            card.Paint += (s, e) => { using (var p = new Pen(Line)) e.Graphics.DrawRectangle(p, 0, 0, card.Width - 1, card.Height - 1); };
+            card.Controls.Add(new Label { Text = $"{number}   {title}", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 11.5f), Margin = new Padding(0) }, 0, 0);
+            var hintLabel = new Label { Text = hint, AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 2, 0, 8) };
+            card.Resize += (s, e) => hintLabel.MaximumSize = new Size(Math.Max(100, card.ClientSize.Width - card.Padding.Horizontal), 0);
+            card.Controls.Add(hintLabel, 0, 1);
+            body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            card.Controls.Add(body, 0, 2);
+            return card;
+        }
+
+        private static LinkLabel Link(string text, Action click, Padding margin)
+        {
+            var l = new LinkLabel { Text = text, AutoSize = true, LinkColor = Accent, Margin = margin };
+            l.LinkClicked += (s, e) => click();
+            return l;
+        }
+
+        private static FlowLayoutPanel Row(params Control[] controls)
+        {
+            var f = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            f.Controls.AddRange(controls);
+            return f;
+        }
+
+        private Control ChooseStep()
+        {
+            TableLayoutPanel card = Card("1", "Choose and run", "Tick the networks you changed. Each network runs its tests against everything else.", new Padding(12, 12, 6, 6), out TableLayoutPanel t);
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 5; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 4) };
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            head.Controls.Add(new Label { Text = "Networks", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0) }, 0, 0);
+            head.Controls.Add(Row(Link("All", () => TickAll(true), new Padding(0, 0, 12, 0)), Link("None", () => TickAll(false), new Padding(0))), 1, 0);
+            t.Controls.Add(head);
+            t.Controls.Add(_networks);
+
+            t.Controls.Add(new Label { Text = "Test types", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 12, 0, 4) });
+            t.Controls.Add(Row(_hard, _clearance));
+            t.Controls.Add(_count);
+            _run = new Button { Text = "Run tests", AutoSize = true, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(16, 6, 16, 6), Margin = new Padding(0, 10, 0, 0), Font = new Font("Segoe UI Semibold", 10.5f) };
+            _run.FlatAppearance.BorderSize = 0;
+            _run.Click += (s, e) => RunChosen();
+            t.Controls.Add(_run);
+            t.Controls.Add(Link("Set up the tests from the clash matrix (once per model)…", SetUp, new Padding(0, 16, 0, 0)));
+            return card;
+        }
+
+        private Control ResultsStep()
+        {
+            TableLayoutPanel card = Card("2", "Results", "Clash counts per test after the run. Review the clashes in Clash Detective; save the model (Ctrl+S) to keep them.", new Padding(6, 12, 12, 6), out TableLayoutPanel t);
+            t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _results.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.FromArgb(241, 245, 249), ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f) };
+            _results.DefaultCellStyle = new DataGridViewCellStyle { SelectionBackColor = Color.FromArgb(219, 234, 254), SelectionForeColor = Ink };
+            // Few columns, so whole test names show: statuses are reviewed in Clash Detective.
+            void Col(string prop, string header, int width, bool number = false, float fill = 0)
+            {
+                var c = new DataGridViewTextBoxColumn { DataPropertyName = prop, HeaderText = header, Width = width, SortMode = DataGridViewColumnSortMode.Automatic };
+                if (number) c.DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleRight };
+                if (fill > 0) { c.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill; c.FillWeight = fill; c.MinimumWidth = 120; }
+                _results.Columns.Add(c);
+            }
+            Col("Test", "Test", 300, fill: 3);
+            Col("Total", "Clashes", 64, true);
+            Col("New", "New", 50, true);
+            Col("Error", "Problem", 160, fill: 2);
+            _results.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            _results.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+            _results.DataBindingComplete += (s, e) => _results.ClearSelection();
+            _results.CellFormatting += (s, e) =>
+            {
+                if (e.RowIndex < 0 || !(_results.Rows[e.RowIndex].DataBoundItem is MatrixRunRow r)) return;
+                if (r.Error.Length > 0) e.CellStyle.ForeColor = Color.FromArgb(185, 28, 28);
+                else if (r.New > 0) e.CellStyle.Font = new Font(_results.Font, FontStyle.Bold);
+            };
+            t.Controls.Add(_results);
+            return card;
+        }
+
+        private void Say(string text, bool warn = false)
+        {
+            _status.Text = text;
+            _status.ForeColor = warn ? Color.FromArgb(185, 28, 28) : Ink;
+            _status.Refresh();
+        }
+
+        // ---------- data ----------
+
+        private static Document Doc => NavisApp.ActiveDocument;
+
+        /// <summary>Reads the model's clash tests and lists their networks (ticks kept, or remembered from last time).</summary>
+        public void Fill()
+        {
+            var ticked = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
+            if (ticked.Count == 0) ticked = ReadSettings();
+            _tests = MatrixEngine.AllTests(Doc);
+            _model.Text = "Model: " + (string.IsNullOrEmpty(Doc.FileName) ? "(not saved)" : Path.GetFileName(Doc.FileName)) + $"   ·   {_tests.Count} clash tests";
+            _networks.Items.Clear();
+            foreach (var g in _tests.GroupBy(t => TestNames.NetworkOf(t.DisplayName), StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key == TestNames.Other ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                _networks.Items.Add(new NetworkItem { Name = g.Key, Tests = g.Count() }, ticked.Contains(g.Key));
+            ShowCount();
+            Say(_tests.Count == 0
+                ? "This model has no clash tests yet. Use \"Set up the tests from the clash matrix\" at the bottom left (once)."
+                : "Tick the networks and press Run tests.");
+        }
+
+        private List<ClashTest> Chosen()
+        {
+            var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
+            return _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) &&
+                                     (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked)).ToList();
+        }
+
+        private void ShowCount()
+        {
+            int n = Chosen().Count;
+            _count.Text = n == 0 ? "No tests chosen" : $"{n} test(s) will run";
+            if (_run != null) _run.Enabled = n > 0 && !_busy;
+        }
+
+        private void TickAll(bool on) { for (int i = 0; i < _networks.Items.Count; i++) _networks.SetItemChecked(i, on); ShowCount(); }
+
+        private void RunChosen()
+        {
+            if (_busy) return;
+            List<ClashTest> chosen = Chosen();
+            if (chosen.Count == 0) { Say("Tick at least one network and one test type.", true); return; }
+            SaveSettings();
+            _busy = true; _run.Enabled = false; UseWaitCursor = true;
+            Progress progress = null;
+            List<MatrixRunRow> rows = new List<MatrixRunRow>();
+            DateTime start = DateTime.Now;
+            try
+            {
+                progress = NavisApp.BeginProgress("Run Clash Tests", $"Running {chosen.Count} clash test(s)");
+                rows = MatrixEngine.RunTests(Doc, chosen.Select(t => t.Guid).ToList(),
+                    (i, n, name) => { Say($"Running {Math.Min(i + 1, n)} of {n}: {name}"); if (n > 0) progress.Update((double)i / n); },
+                    () => progress.IsCanceled);
+            }
+            catch (Exception ex)
+            {
+                C3DProLogger.Error("Run Clash Tests failed", ex);
+                Say("The run stopped: " + ex.Message, true);
+            }
+            finally
+            {
+                bool stopped = progress != null && progress.IsCanceled;
+                try { if (progress != null) NavisApp.EndProgress(); } catch (Exception) { }
+                _busy = false; UseWaitCursor = false;
+                _results.DataSource = rows.OrderByDescending(r => r.Error.Length > 0).ThenByDescending(r => r.Total).ThenBy(r => r.Test).ToList();
+                Fill();
+                if (rows.Count > 0)
+                {
+                    int problems = rows.Count(r => r.Error.Length > 0);
+                    TimeSpan took = DateTime.Now - start;
+                    Say($"{(stopped ? "Stopped after" : "Ran")} {rows.Count} test(s) in {(took.TotalMinutes >= 1 ? $"{took.TotalMinutes:0} min" : $"{took.TotalSeconds:0} s")}: " +
+                        $"{rows.Sum(r => r.Total)} clashes, {rows.Sum(r => r.New)} new." +
+                        (problems > 0 ? $"  {problems} test(s) could not run (red rows)." : "") +
+                        "  Review them in Clash Detective; save the model (Ctrl+S) to keep the results.", problems > 0);
+                }
+            }
+        }
+
+        /// <summary>
+        /// One-time set-up: adds the clash matrix's search sets and tests that the model does not have yet (existing ones and their
+        /// results are kept). Uses the edited ClashMatrix.xlsx in the project's "00-Clash Matrix" folder when there is one,
+        /// otherwise the KSIA matrix built into the add-in.
+        /// </summary>
+        private void SetUp()
+        {
+            if (_busy) return;
+            Document doc = Doc;
+            if (string.IsNullOrEmpty(doc.FileName) || !string.Equals(Path.GetExtension(doc.FileName), ".nwf", StringComparison.OrdinalIgnoreCase) || !File.Exists(doc.FileName))
+            { Say("Save the model as an NWF first (File > Save As), then set up the tests.", true); return; }
+            try
+            {
+                string project = Path.GetDirectoryName(doc.FileName);
+                string workbook = Path.Combine(ProjectFiles.DataFolder(project), "ClashMatrix.xlsx");
+                MatrixDefinition matrix = File.Exists(workbook) ? MatrixWorkbook.Read(workbook) : MatrixOperations.DefaultDefinition();
+                string source = File.Exists(workbook) ? "your matrix " + workbook : "the KSIA clash matrix built into C3D Pro";
+                var plan = MatrixEngine.Preview(doc, matrix, MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName)));
+                int add = plan.Count(c => c.Action == "Add"), update = plan.Count(c => c.Action == "Update");
+                int tests = matrix.Generate().Count;
+                if (add + update == 0) { Say($"All {tests} tests of {source} are already in this model. Nothing to set up.", false); return; }
+                string what = $"From {source}:\n\n" +
+                              (add > 0 ? $"  • {add} search set(s) / test(s) will be added\n" : "") +
+                              (update > 0 ? $"  • {update} search set(s) / test(s) will be updated to the matrix\n" : "") +
+                              "\nExisting results, statuses and comments are kept. A copy of the NWF is saved first. Continue?";
+                if (MessageBox.Show(this, what, "Set up the clash tests", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                UseWaitCursor = true;
+                var done = MatrixEngine.Apply(doc, matrix, project);
+                Fill();
+                Say($"Set up done: {done.Count(c => c.Action == "Add")} added, {done.Count(c => c.Action == "Update")} updated. Tick the networks and press Run tests; save the model (Ctrl+S) to keep the tests.");
+            }
+            catch (Exception ex)
+            {
+                C3DProLogger.Error("Clash test set-up failed", ex);
+                Say("Set-up stopped, nothing was changed after the error: " + ex.Message, true);
+            }
+            finally { UseWaitCursor = false; }
+        }
+
+        // ---------- remembered choices ----------
+
+        private HashSet<string> ReadSettings()
+        {
+            var nets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (!File.Exists(SettingsPath)) return nets;
+                XElement x = XDocument.Load(SettingsPath).Root;
+                _hard.Checked = (bool?)x.Attribute("Hard") ?? true;
+                _clearance.Checked = (bool?)x.Attribute("Clearance") ?? true;
+                foreach (string n in ((string)x.Attribute("Networks") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) nets.Add(n);
+            }
+            catch (Exception) { }
+            return nets;
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
+                new XDocument(new XElement("ClashRun", new XAttribute("Hard", _hard.Checked), new XAttribute("Clearance", _clearance.Checked),
+                    new XAttribute("Networks", string.Join(";", _networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name))))).Save(SettingsPath);
+            }
+            catch (Exception) { }
+        }
+    }
+}
