@@ -37,6 +37,20 @@ namespace C3DProTools.Navis.ClashMatrix
         private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoSize = false, ForeColor = Ink, Padding = new Padding(10, 6, 10, 6), BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
         private Button _run;
         private List<ClashTest> _tests = new List<ClashTest>();
+        // Model files in the project folders the NWF does not load (2026-11-27: the LV model was added to its folder only).
+        private readonly TableLayoutPanel _banner = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, BackColor = Color.FromArgb(254, 243, 199), Padding = new Padding(14, 8, 14, 8), Margin = new Padding(12, 10, 12, 0), Visible = false };
+        private readonly Label _bannerText = new Label { AutoSize = true, ForeColor = Color.FromArgb(120, 53, 15), Anchor = AnchorStyles.Left, Margin = new Padding(0, 4, 12, 4) };
+        private List<string> _missing = new List<string>();
+        private readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill, Margin = new Padding(8, 8, 8, 0), Padding = new Point(14, 5) };
+        // The Sets page: each search set, what it looks for (editable) and which models it finds.
+        private readonly DataGridView _sets = new DataGridView
+        {
+            Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.CellSelect, BackgroundColor = Color.White, BorderStyle = BorderStyle.FixedSingle, AutoGenerateColumns = false,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize, EnableHeadersVisualStyles = false, EditMode = DataGridViewEditMode.EditOnEnter,
+        };
+        private List<MatrixEngine.SetRow> _setRows = new List<MatrixEngine.SetRow>();
+        private bool _setsLoaded;
         private bool _busy;
 
         private sealed class NetworkItem
@@ -51,23 +65,37 @@ namespace C3DProTools.Navis.ClashMatrix
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 9f);
             BackColor = Page;
-            ClientSize = new Size(1100, 720);
-            MinimumSize = new Size(900, 600);
+            ClientSize = new Size(1100, 820);
+            MinimumSize = new Size(900, 680);
             StartPosition = FormStartPosition.CenterScreen;
 
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = new Padding(0) };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68));
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0) };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
-            Control header = Header();
-            root.Controls.Add(header, 0, 0); root.SetColumnSpan(header, 2);
-            root.Controls.Add(ChooseStep(), 0, 1);
-            root.Controls.Add(ResultsStep(), 1, 1);
+            root.Controls.Add(Header(), 0, 0);
+            root.Controls.Add(Banner(), 0, 1);
+
+            var runPage = new TabPage("Run tests") { BackColor = Page };
+            var run = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+            run.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
+            run.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68));
+            run.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            run.Controls.Add(ChooseStep(), 0, 0);
+            run.Controls.Add(ResultsStep(), 1, 0);
+            runPage.Controls.Add(run);
+            var setsPage = new TabPage("Search sets") { BackColor = Page };
+            setsPage.Controls.Add(SetsStep());
+            _tabs.TabPages.Add(runPage);
+            _tabs.TabPages.Add(setsPage);
+            _tabs.SelectedIndexChanged += (s, e) => { if (_tabs.SelectedIndex == 1 && !_setsLoaded) LoadSets(); };
+            root.Controls.Add(_tabs, 0, 2);
+
             var foot = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 4, 12, 10) };
             foot.Controls.Add(_status);
-            root.Controls.Add(foot, 0, 2); root.SetColumnSpan(foot, 2);
+            root.Controls.Add(foot, 0, 3);
             Controls.Add(root);
 
             _networks.ItemCheck += (s, e) => BeginInvoke((Action)ShowCount);
@@ -96,7 +124,7 @@ namespace C3DProTools.Navis.ClashMatrix
             card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             card.Paint += (s, e) => { using (var p = new Pen(Line)) e.Graphics.DrawRectangle(p, 0, 0, card.Width - 1, card.Height - 1); };
-            card.Controls.Add(new Label { Text = $"{number}   {title}", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 11.5f), Margin = new Padding(0) }, 0, 0);
+            card.Controls.Add(new Label { Text = number.Length > 0 ? $"{number}   {title}" : title, AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 11.5f), Margin = new Padding(0) }, 0, 0);
             var hintLabel = new Label { Text = hint, AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 2, 0, 8) };
             card.Resize += (s, e) => hintLabel.MaximumSize = new Size(Math.Max(100, card.ClientSize.Width - card.Padding.Horizontal), 0);
             card.Controls.Add(hintLabel, 0, 1);
@@ -177,6 +205,63 @@ namespace C3DProTools.Navis.ClashMatrix
             return card;
         }
 
+        private Control Banner()
+        {
+            _banner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _banner.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _banner.Resize += (s, e) => _bannerText.MaximumSize = new Size(Math.Max(200, _banner.ClientSize.Width - 200), 0);
+            var append = new Button { Text = "Append them", AutoSize = true, BackColor = Color.White, ForeColor = Ink, FlatStyle = FlatStyle.Flat, Padding = new Padding(8, 2, 8, 2), Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+            append.FlatAppearance.BorderColor = Color.FromArgb(217, 119, 6);
+            append.Click += (s, e) => AppendMissing();
+            _banner.Controls.Add(_bannerText, 0, 0);
+            _banner.Controls.Add(append, 1, 0);
+            return _banner;
+        }
+
+        private Control SetsStep()
+        {
+            TableLayoutPanel card = Card("", "Search sets", "Each set picks the model items whose Source file (or layer, or name) contains the text in \"Looks for\". " +
+                "Several texts: separate them with ;   Leave layers out: add |! and the layer names.   Change a text, check what it finds, then press Save changes. Red rows find nothing.",
+                new Padding(12, 12, 12, 6), out TableLayoutPanel t);
+            t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _sets.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.FromArgb(241, 245, 249), ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f) };
+            _sets.DefaultCellStyle = new DataGridViewCellStyle { SelectionBackColor = Color.FromArgb(219, 234, 254), SelectionForeColor = Ink, WrapMode = DataGridViewTriState.True };
+            void Col(string prop, string header, int width, float fill, bool edit = false)
+            {
+                var c = new DataGridViewTextBoxColumn { DataPropertyName = prop, HeaderText = header, Width = width, ReadOnly = !edit, SortMode = DataGridViewColumnSortMode.NotSortable };
+                if (fill > 0) { c.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill; c.FillWeight = fill; c.MinimumWidth = 90; }
+                if (edit) c.DefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.FromArgb(255, 251, 235), Font = new Font("Consolas", 9f), WrapMode = DataGridViewTriState.True };
+                _sets.Columns.Add(c);
+            }
+            Col("Folder", "Folder", 130, 0.9f);
+            Col("Set", "Set", 170, 1.4f);
+            Col("LooksIn", "Looks in", 85, 0);
+            Col("LooksFor", "Looks for (edit here)", 220, 2f, edit: true);
+            Col("Items", "Finds (items)", 70, 0);
+            Col("Models", "Finds (models)", 160, 1.6f);
+            _sets.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+            _sets.CellBeginEdit += (s, e) => { if (_sets.Rows[e.RowIndex].DataBoundItem is MatrixEngine.SetRow r && !r.Editable) e.Cancel = true; };
+            _sets.CellFormatting += (s, e) =>
+            {
+                if (e.RowIndex < 0 || !(_sets.Rows[e.RowIndex].DataBoundItem is MatrixEngine.SetRow r)) return;
+                if (r.Items == 0) e.CellStyle.ForeColor = Color.FromArgb(185, 28, 28);
+                if (r.LooksFor != r.Original) e.CellStyle.Font = new Font(_sets.Font, FontStyle.Bold);
+                if (!r.Editable && _sets.Columns[e.ColumnIndex].DataPropertyName == "LooksFor") e.CellStyle.BackColor = Color.FromArgb(248, 250, 252);
+            };
+            _sets.CellEndEdit += (s, e) => { int r = e.RowIndex; BeginInvoke((Action)(() => SetEdited(r))); };
+            t.Controls.Add(_sets);
+
+            var save = new Button { Text = "Save changes", AutoSize = true, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(12, 4, 12, 4), Margin = new Padding(0, 10, 8, 0), Font = new Font("Segoe UI Semibold", 9.5f) };
+            save.FlatAppearance.BorderSize = 0;
+            save.Click += (s, e) => SaveSets();
+            var reload = new Button { Text = "Undo my edits / refresh", AutoSize = true, BackColor = Color.White, ForeColor = Ink, FlatStyle = FlatStyle.Flat, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(0, 10, 8, 0) };
+            reload.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
+            reload.Click += (s, e) => LoadSets();
+            t.Controls.Add(Row(save, reload, new Label { Text = "Saving changes the sets in the model (Ctrl+Z undoes it); save the model (Ctrl+S) to keep them.", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 16, 0, 0) }));
+            return card;
+        }
+
         private void Say(string text, bool warn = false)
         {
             _status.Text = text;
@@ -201,6 +286,7 @@ namespace C3DProTools.Navis.ClashMatrix
             foreach (var g in _tests.GroupBy(t => TestNames.NetworkOf(t.DisplayName), StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key == TestNames.Other ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
                 _networks.Items.Add(new NetworkItem { Name = g.Key, Tests = g.Count() }, ticked.Contains(g.Key));
             ShowCount();
+            ShowMissing();
             if (say) Say(_tests.Count == 0
                 ? "This model has no clash tests yet. Use \"Set up the tests from the clash matrix\" at the bottom left (once)."
                 : "Tick the networks and press Run tests.");
@@ -236,6 +322,9 @@ namespace C3DProTools.Navis.ClashMatrix
             Fill(false);   // the model may have changed since the window was filled (review finding): choose from the active one
             List<ClashTest> chosen = Chosen();
             if (chosen.Count == 0) { Say("Tick at least one network and one test type.", true); return; }
+            if (_missing.Count > 0 && MessageBox.Show(this, $"{_missing.Count} model file(s) in the project folders are not in this model, so their clashes are not checked:\n\n  " +
+                    string.Join("\n  ", _missing.Take(8)) + (_missing.Count > 8 ? "\n  …" : "") + "\n\nRun anyway? (No: press \"Append them\" first.)",
+                    "Run Clash Tests", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             SaveSettings();
             _busy = true; _run.Enabled = false; UseWaitCursor = true;
             Progress progress = null;
@@ -294,7 +383,8 @@ namespace C3DProTools.Navis.ClashMatrix
                 // Remember which existing tests are which matrix test, even with nothing to change (review finding): a later
                 // set-up then updates them instead of adding copies.
                 state.Write(MatrixBindings.PathFor(project, doc.FileName));
-                int add = plan.Count(c => c.Action == "Add"), update = plan.Count(c => c.Action == "Update");
+                // Add only (2026-11-27): sets changed on the Search sets page are never put back to the matrix.
+                int add = plan.Count(c => c.Action == "Add"), update = 0;
                 int tests = matrix.Generate().Count;
                 if (add + update == 0) { Say($"All {tests} tests of {source} are already in this model. Nothing to set up.", false); return; }
                 string what = $"From {source}:\n\n" +
@@ -303,9 +393,9 @@ namespace C3DProTools.Navis.ClashMatrix
                               "\nExisting results, statuses and comments are kept. A copy of the NWF is saved first. Continue?";
                 if (MessageBox.Show(this, what, "Set up the clash tests", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
                 UseWaitCursor = true;
-                var done = MatrixEngine.Apply(doc, matrix, project);
+                var done = MatrixEngine.Apply(doc, matrix, project, addOnly: true);
                 Fill();
-                Say($"Set up done: {done.Count(c => c.Action == "Add")} added, {done.Count(c => c.Action == "Update")} updated. Tick the networks and press Run tests; save the model (Ctrl+S) to keep the tests.");
+                Say($"Set up done: {add} added. Tick the networks and press Run tests; save the model (Ctrl+S) to keep the tests.");
             }
             catch (Exception ex)
             {
@@ -313,6 +403,104 @@ namespace C3DProTools.Navis.ClashMatrix
                 Say("Set-up stopped, nothing was changed after the error: " + ex.Message, true);
             }
             finally { UseWaitCursor = false; }
+        }
+
+        // ---------- missing models ----------
+
+        private void ShowMissing()
+        {
+            try { _missing = MatrixEngine.MissingModels(Doc); }
+            catch (Exception ex) { C3DProLogger.Error("Run Clash Tests: model folder scan failed", ex); _missing = new List<string>(); }
+            _banner.Visible = _missing.Count > 0;
+            if (_missing.Count == 0) return;
+            _bannerText.Text = $"{_missing.Count} model file(s) in the project folders are not in this model, so nothing clashes with them:  " +
+                               string.Join(",  ", _missing.Take(4).Select(Path.GetFileName)) + (_missing.Count > 4 ? $"  and {_missing.Count - 4} more" : "");
+        }
+
+        private void AppendMissing()
+        {
+            if (_busy || _missing.Count == 0) return;
+            var files = _missing.ToList();
+            try
+            {
+                UseWaitCursor = true;
+                MatrixEngine.AppendModels(Doc, files);
+                _setsLoaded = false;
+                Fill(false);
+                Say($"Appended {files.Count} model file(s): {string.Join(", ", files.Select(Path.GetFileName))}. Save the model (Ctrl+S) to keep them.");
+            }
+            catch (Exception ex)
+            {
+                C3DProLogger.Error("Run Clash Tests: append failed", ex);
+                Say("Appending stopped: " + ex.Message + "  Use Home > Append in Navisworks instead.", true);
+            }
+            finally { UseWaitCursor = false; }
+        }
+
+        // ---------- search sets ----------
+
+        private void LoadSets()
+        {
+            if (_busy) return;
+            try
+            {
+                UseWaitCursor = true;
+                Say("Reading the search sets and what they find…");
+                _setRows = MatrixEngine.ReadSets(Doc);
+                _sets.DataSource = null;
+                _sets.DataSource = _setRows;
+                _setsLoaded = true;
+                int empty = _setRows.Count(r => r.Items == 0);
+                Say($"{_setRows.Count} search sets" + (empty > 0 ? $"; {empty} find nothing (red): their tests cannot run." : "; every set finds something."), empty > 0);
+            }
+            catch (Exception ex)
+            {
+                C3DProLogger.Error("Run Clash Tests: reading sets failed", ex);
+                Say("Reading the sets stopped: " + ex.Message, true);
+            }
+            finally { UseWaitCursor = false; }
+        }
+
+        /// <summary>After an edit: checks the text and says what it would find (nothing in the model changes yet).</summary>
+        private void SetEdited(int index)
+        {
+            if (index < 0 || index >= _setRows.Count) return;
+            var r = _setRows[index];
+            r.LooksFor = (r.LooksFor ?? "").Trim();
+            if (r.LooksFor == r.Original) { _sets.InvalidateRow(index); return; }
+            try
+            {
+                SearchPatterns.Parse(r.LooksFor);
+                var search = MatrixEngine.Search(new MatrixSet { Key = r.Set, Name = r.Set, Property = r.Property, Patterns = r.LooksFor });
+                int n = search.FindAll(Doc, false).Count;
+                Say($"{r.Set}: would find {n} item(s) with \"{r.LooksFor}\". Press Save changes to change the set.", n == 0);
+            }
+            catch (Exception ex) { Say($"{r.Set}: {ex.Message}  Example: FCC-ZZ-MOD-EL-XX-4503;FCC-ZZ-MOD-EL-XX-MVDB|!SwdrPipe", true); }
+            _sets.InvalidateRow(index);
+        }
+
+        private void SaveSets()
+        {
+            if (_busy) return;
+            _sets.EndEdit();
+            var changed = _setRows.Where(r => r.Editable && r.LooksFor != r.Original).ToList();
+            if (changed.Count == 0) { Say("No set text was changed."); return; }
+            foreach (var r in changed)
+                try { SearchPatterns.Parse(r.LooksFor); }
+                catch (Exception ex) { Say($"{r.Set}: {ex.Message} Nothing was saved.", true); return; }
+            try
+            {
+                MatrixEngine.EditSets(Doc, changed);
+                string names = string.Join(", ", changed.Select(r => r.Set));
+                LoadSets();
+                Fill(false);
+                Say($"Changed {changed.Count} set(s): {names}. Run their tests again; save the model (Ctrl+S) to keep the change.");
+            }
+            catch (Exception ex)
+            {
+                C3DProLogger.Error("Run Clash Tests: editing sets failed", ex);
+                Say("Saving the sets stopped: " + ex.Message, true);
+            }
         }
 
         // ---------- remembered choices ----------

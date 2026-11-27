@@ -188,7 +188,9 @@ namespace C3DProTools.Navis.ClashMatrix
         }
         static bool Different(Document doc, ClashTest old, MatrixTest wanted, SelectionSourceCollection a, SelectionSourceCollection b) => old.DisplayName != wanted.Name || old.TestType != (wanted.Clearance ? ClashTestType.Clearance : ClashTestType.Hard) || Math.Abs(old.Tolerance * UnitConversion.ScaleFactor(doc.Units, Units.Millimeters) - wanted.ValueMm) > .000001 || a == null || b == null || !old.SelectionA.Selection.HasSelectionSources || !old.SelectionB.Selection.HasSelectionSources || !old.SelectionA.Selection.SelectionSources.ValueEquals(a) || !old.SelectionB.Selection.SelectionSources.ValueEquals(b);
 
-        public static List<MatrixChange> Apply(Document doc, MatrixDefinition matrix, string project)
+        /// <param name="addOnly">Only add what is missing; existing sets and tests stay as they are (the one-time set-up, so a set
+        /// edited on the Sets page is never put back).</param>
+        public static List<MatrixChange> Apply(Document doc, MatrixDefinition matrix, string project, bool addOnly = false)
         {
             RequireProject(doc, project);
             var state = MatrixBindings.Read(MatrixBindings.PathFor(project, doc.FileName));
@@ -203,7 +205,7 @@ namespace C3DProTools.Navis.ClashMatrix
                     {
                         var old = FindSet(doc, s, state);
                         var change = plan.FirstOrDefault(c => c.Kind == "Set" && c.Key == s.Key && c.Action != "Keep orphan");
-                        if (change == null) continue;
+                        if (change == null || (addOnly && old != null)) continue;
                         var copy = old == null ? new SelectionSet(Search(s)) : (SelectionSet)old.CreateCopy();
                         if (old != null) copy.CopyFrom(Search(s)); copy.DisplayName = s.Name;
                         if (old == null)
@@ -227,7 +229,7 @@ namespace C3DProTools.Navis.ClashMatrix
                     {
                         var old = FindTest(doc, t, state); var a = Sources(doc, t.SideA, state); var b = Sources(doc, t.SideB, state);
                         if (a == null || b == null) throw new InvalidOperationException("A test selection could not be resolved: " + t.Name);
-                        if (old != null && !Different(doc, old, t, a, b)) continue;
+                        if (old != null && (addOnly || !Different(doc, old, t, a, b))) continue;
                         var copy = old == null ? new ClashTest { MergeComposites = true } : (ClashTest)old.CreateCopy();
                         copy.DisplayName = t.Name; copy.TestType = t.Clearance ? ClashTestType.Clearance : ClashTestType.Hard;
                         copy.Tolerance = t.ValueMm * UnitConversion.ScaleFactor(Units.Millimeters, doc.Units);
@@ -315,6 +317,128 @@ namespace C3DProTools.Navis.ClashMatrix
             progress?.Invoke(rows.Count, jobs.Count, rows.Count == jobs.Count ? "Finished" : "Cancelled between tests");
             return rows;
         }
+        // ---------- Run Clash Tests: missing models and the Sets page (2026-11-27, your request) ----------
+
+        /// <summary>Model files in the NWF's folder tree that the NWF does not load (paths relative to that folder).</summary>
+        public static List<string> MissingModels(Document doc)
+        {
+            if (string.IsNullOrEmpty(doc.FileName) || !File.Exists(doc.FileName)) return new List<string>();
+            string project = Path.GetDirectoryName(doc.FileName);
+            var onDisk = Directory.EnumerateFiles(project, "*.nw?", SearchOption.AllDirectories)
+                .Where(p => !p.Equals(doc.FileName, StringComparison.OrdinalIgnoreCase))
+                .Select(p => ProjectFiles.Relative(p, project)).Where(ModelFiles.IsModelFile).ToList();
+            var loaded = doc.Models.SelectMany(m => new[] { m.FileName, m.SourceFileName });
+            return ModelFiles.Missing(onDisk, loaded);
+        }
+
+        /// <summary>Appends model files (relative to the NWF's folder) to the open model.</summary>
+        public static void AppendModels(Document doc, IEnumerable<string> relative)
+        {
+            string project = Path.GetDirectoryName(doc.FileName);
+            doc.AppendFiles(relative.Select(r => Path.Combine(project, r)).ToList());
+        }
+
+        /// <summary>One search set as the Sets page shows it.</summary>
+        public sealed class SetRow
+        {
+            public Guid Id { get; set; }
+            public string Folder { get; set; } = "";
+            public string Set { get; set; } = "";
+            /// <summary>SRC (Source file), LAYER or NAME; empty when the set is not a simple search (edit it in Find Items).</summary>
+            public string Property { get; set; } = "";
+            public string LooksIn { get; set; } = "";
+            public string LooksFor { get; set; } = "";
+            public string Original { get; set; } = "";
+            public bool Editable { get; set; }
+            public int Items { get; set; }
+            public string Models { get; set; } = "";
+        }
+
+        /// <summary>Every search set: what it looks for and which loaded models it finds.</summary>
+        public static List<SetRow> ReadSets(Document doc)
+        {
+            var roots = new Dictionary<ModelItem, string>();
+            foreach (Model m in doc.Models) if (m.RootItem != null && !roots.ContainsKey(m.RootItem)) roots[m.RootItem] = m.FileName;
+            var rows = new List<SetRow>();
+            void Walk(GroupItem g, string folder)
+            {
+                foreach (SavedItem item in g.Children)
+                {
+                    if (!(item is SelectionSet s))
+                    {
+                        if (item is GroupItem child) Walk(child, folder.Length == 0 ? child.DisplayName : folder + "/" + child.DisplayName);
+                        continue;
+                    }
+                    var row = new SetRow { Id = s.Guid, Folder = folder, Set = s.DisplayName };
+                    if (s.HasSearch)
+                    {
+                        Describe(s.Search, row);
+                        try
+                        {
+                            ModelItemCollection found = s.Search.FindAll(doc, false);
+                            row.Items = found.Count;
+                            var models = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (ModelItem i in found)
+                                foreach (ModelItem a in i.AncestorsAndSelf)
+                                    if (roots.TryGetValue(a, out string file)) { models.Add(ModelFiles.Short(file)); break; }
+                            row.Models = string.Join(", ", models.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+                        }
+                        catch (Exception ex) { row.Models = "could not search: " + ex.Message; }
+                    }
+                    else
+                    {
+                        row.LooksIn = "picked items"; row.LooksFor = "(not a search)"; row.Items = s.HasExplicitModelItems ? s.ExplicitModelItems.Count : 0;
+                    }
+                    row.Original = row.LooksFor;
+                    rows.Add(row);
+                }
+            }
+            Walk(doc.SelectionSets.RootItem, "");
+            return rows;
+        }
+
+        /// <summary>Reads a search back into the matrix's text form when it is one this tool makes (contains, one property, excluded layers).</summary>
+        static void Describe(Search search, SetRow row)
+        {
+            var includes = new List<string>(); var excluded = new List<string>(); string prop = null; bool simple = true; var all = new List<string>();
+            foreach (SearchCondition c in search.SearchConditions)
+            {
+                string name = c.PropertyCombinedName?.Name ?? "", value = c.Value == null ? "" : c.Value.ToDisplayString();
+                bool negate = (c.Options & SearchConditionOptions.NegateCondition) != 0;
+                all.Add((negate ? "not " : "") + (c.PropertyCombinedName?.DisplayName ?? name) + " " + c.Comparison + " " + value);
+                string p = name == "LcOaNodeSourceFile" ? "SRC" : name == "LcOaNodeLayer" ? "LAYER" : name == "LcOaSceneBaseUserName" ? "NAME" : null;
+                if (c.Comparison != SearchConditionComparison.DisplayStringContains || p == null || value.Length == 0) { simple = false; continue; }
+                if (negate) { if (p == "LAYER") excluded.Add(value); else simple = false; continue; }
+                if (prop != null && prop != p) simple = false;
+                prop = p; includes.Add(value);
+            }
+            if (simple && includes.Count > 0)
+            {
+                row.Property = prop; row.Editable = true;
+                row.LooksIn = prop == "SRC" ? "Source file" : prop == "LAYER" ? "Layer" : "Name";
+                row.LooksFor = ModelFiles.SetText(includes, excluded);
+            }
+            else { row.LooksIn = "made in Find Items"; row.LooksFor = string.Join("; ", all); }
+        }
+
+        /// <summary>Saves edited set texts: each set's search is rebuilt from its text, same set (Guid, folder, name). One undo step.</summary>
+        public static void EditSets(Document doc, IEnumerable<SetRow> edited)
+        {
+            using (var transaction = doc.BeginTransaction("Edit clash search sets"))
+            {
+                foreach (SetRow r in edited)
+                {
+                    if (!r.Editable) continue;
+                    var old = doc.SelectionSets.ResolveGuid(r.Id) as SelectionSet ?? throw new InvalidOperationException("The set " + r.Set + " is no longer in the model.");
+                    var copy = (SelectionSet)old.CreateCopy();
+                    copy.CopyFrom(Search(new MatrixSet { Key = r.Set, Name = r.Set, Property = r.Property, Patterns = r.LooksFor }));
+                    copy.Guid = old.Guid;
+                    var location = SetLocation(doc, old.Guid); doc.SelectionSets.ReplaceWithCopy(location.Item1, location.Item2, copy);
+                }
+                transaction.Commit();
+            }
+        }
+
         /// <summary>Every clash test in the model, in folders too.</summary>
         public static List<ClashTest> AllTests(Document doc) => Tests(doc.GetClash().TestsData.Value.TestsRoot).ToList();
 
