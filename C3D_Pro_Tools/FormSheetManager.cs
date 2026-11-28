@@ -909,14 +909,19 @@ namespace C3DProTools
         {
             if (_gridTitle.CurrentCell == null || !Clipboard.ContainsText()) return;
             string[] lines = Clipboard.GetText().Replace("\r", "").TrimEnd('\n').Split('\n');
-            int r0 = _gridTitle.CurrentCell.RowIndex, c0 = Math.Max(1, _gridTitle.CurrentCell.ColumnIndex);
+            // Columns in the order shown: after a column is dragged, ColumnIndex no longer matches what the user sees (review
+            // finding: pasting Left, Right would have filled Left, Up).
+            List<DataGridViewColumn> shown = _gridTitle.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible && c.Name != "layout").OrderBy(c => c.DisplayIndex).ToList();
+            int r0 = _gridTitle.CurrentCell.RowIndex;
+            int k0 = Math.Max(0, shown.FindIndex(c => c.Index == _gridTitle.CurrentCell.ColumnIndex));
             for (int i = 0; i < lines.Length && r0 + i < _gridTitle.Rows.Count; i++)
             {
                 string[] values = lines[i].Split('\t');
-                for (int j = 0; j < values.Length && c0 + j < _gridTitle.Columns.Count; j++)
+                for (int j = 0; j < values.Length && k0 + j < shown.Count; j++)
                 {
-                    DataGridViewCell cell = _gridTitle.Rows[r0 + i].Cells[c0 + j];
-                    if (!cell.ReadOnly && _gridTitle.Rows[r0 + i].Tag is SheetRecord s) Edit(s, _gridTitle.Columns[c0 + j].Name, values[j], cell);
+                    DataGridViewColumn col = shown[k0 + j];
+                    DataGridViewCell cell = _gridTitle.Rows[r0 + i].Cells[col.Index];
+                    if (!cell.ReadOnly && _gridTitle.Rows[r0 + i].Tag is SheetRecord s) Edit(s, col.Name, values[j], cell);
                 }
             }
         }
