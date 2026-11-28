@@ -1,0 +1,5 @@
+Branch: feature/clean-batch-engine (from feature/clean-batch-base); no commit.
+Changed: batch engine, JSON planning/options, registered C3DPROCLEANBATCH, pure tests, isolated CleanBatchFixture; no Form files edited and Clean behavior unchanged.
+Checked: build.ps1 Debug passed; 1,408 unit tests passed (14 batch); fixture compiled with Roslyn/.NET 10/Autodesk 2026 references (MSBuild blocked by AppData SDK/NuGet access); APIs checked in source/2026 DB; two-question self-review recorded in fixture README.
+Drawing test for Claude: build tests/drawing/CleanBatchFixture/CleanBatchFixture.csproj, then .\tools\drawing-test.ps1 -Drawing 'C:\Users\melga\Desktop\temp\IFC Tile 105 N4.dwg' -Script tests/drawing/clean-batch.scr -Settings tests/drawing/clean-batch.json -Expect CLEAN-BATCH-PASS -Reject 'CLEAN-BATCH-FAIL','Unhandled','Unknown command' -TimeoutSeconds 1200 -KeepResult (four manifest drawings; TEST DRAWING last).
+Not checked: drawing execution and window integration (Claude); graphify update attempted but native _binding load denied; no graph.json present.
