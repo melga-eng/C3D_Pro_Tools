@@ -218,6 +218,23 @@ public sealed class ClashMatrixTests : IDisposable
     [InlineData("", "Other tests")]
     public void A_tests_network_comes_from_its_name(string name, string network) =>
         Assert.Equal(network, TestNames.NetworkOf(name));
+
+    // NWC Organizer (2026-11-28) ends test names with the project area; the Central matrix's "[CLR 300mm]" is not an area.
+    [Theory]
+    [InlineData("04 ICT | B_ICT vs MV [North]", "North")]
+    [InlineData("01 MV | C_MV vs Fence Light [Central]", "Central")]
+    [InlineData("06 MET | A_MET vs LV [South]  ", "South")]
+    [InlineData("01 MV | B_MV vs DRY-LV [CLR 300mm]", "No area")]
+    [InlineData("04 ICT | A_ICT vs PR-Storm Drainage", "No area")]
+    [InlineData("My own test []", "No area")]
+    [InlineData("", "No area")]
+    public void A_tests_area_comes_from_its_name(string name, string area) =>
+        Assert.Equal(area, TestNames.AreaOf(name));
+
+    [Fact]
+    public void Areas_are_listed_north_central_south_then_no_area() =>
+        Assert.Equal(new[] { "North", "Central", "South", "Other", "No area" },
+            TestNames.AreasInOrder(new[] { "No area", "South", "Other", "central", "North", "Central" }).Select(a => a == "central" ? "Central" : a));
 }
 
 public sealed class RunClashTestsModelFileTests

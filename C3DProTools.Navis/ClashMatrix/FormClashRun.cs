@@ -26,6 +26,10 @@ namespace C3DProTools.Navis.ClashMatrix
         private readonly CheckedListBox _networks = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
         private readonly CheckBox _hard = new CheckBox { Text = "Hard", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 16, 0) };
         private readonly CheckBox _clearance = new CheckBox { Text = "Clearance", AutoSize = true, Checked = true, Margin = new Padding(0) };
+        // Areas from NWC Organizer test names ("... [North]"); the row shows only when the model has more than one.
+        private readonly FlowLayoutPanel _areas = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        private readonly Label _areasLabel = new Label { Text = "Areas", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 12, 0, 4) };
+        private HashSet<string> _savedAreas;
         private readonly Label _count = new Label { AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f), Margin = new Padding(0, 12, 0, 0) };
         private readonly Label _model = new Label { AutoSize = true, ForeColor = Color.FromArgb(203, 213, 225), Margin = new Padding(0, 4, 0, 0) };
         private readonly DataGridView _results = new DataGridView
@@ -164,7 +168,7 @@ namespace C3DProTools.Navis.ClashMatrix
             TableLayoutPanel card = Card("1", "Choose and run", "Tick the networks you changed. Each network runs its tests against everything else.", new Padding(12, 12, 6, 6), out TableLayoutPanel t);
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 5; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < 7; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 4) };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -173,6 +177,8 @@ namespace C3DProTools.Navis.ClashMatrix
             head.Controls.Add(Row(Link("All", () => TickAll(true), new Padding(0, 0, 12, 0)), Link("None", () => TickAll(false), new Padding(0))), 1, 0);
             t.Controls.Add(head);
             t.Controls.Add(_networks);
+            t.Controls.Add(_areasLabel);
+            t.Controls.Add(_areas);
 
             t.Controls.Add(new Label { Text = "Test types", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 12, 0, 4) });
             t.Controls.Add(Row(_hard, _clearance));
@@ -296,6 +302,7 @@ namespace C3DProTools.Navis.ClashMatrix
             _networks.Items.Clear();
             foreach (var g in _tests.GroupBy(t => TestNames.NetworkOf(t.DisplayName), StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key == TestNames.Other ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
                 _networks.Items.Add(new NetworkItem { Name = g.Key, Tests = g.Count() }, ticked.Contains(g.Key));
+            FillAreas();
             ShowCount();
             ShowMissing();
             if (say) Say(_tests.Count == 0
@@ -303,10 +310,38 @@ namespace C3DProTools.Navis.ClashMatrix
                 : "Tick the networks and press Run tests.");
         }
 
+        /// <summary>One box per area found in the test names, ticks kept (or remembered); hidden when there is only one.</summary>
+        private void FillAreas()
+        {
+            // Boxes already shown: keep exactly the user's ticks, even none (a refresh before Run must not re-tick every area).
+            // First fill: the remembered areas, or all when nothing was remembered.
+            // Another model with other areas (Central NWF -> all-areas NWF) starts again from all ticked.
+            List<string> areas = TestNames.AreasInOrder(_tests.Select(t => TestNames.AreaOf(t.DisplayName)));
+            var before = _areas.Controls.OfType<CheckBox>().Select(c => c.Text).ToList();
+            bool shown = before.Count > 0 && before.SequenceEqual(areas, StringComparer.OrdinalIgnoreCase);
+            var ticked = shown
+                ? new HashSet<string>(_areas.Controls.OfType<CheckBox>().Where(c => c.Checked).Select(c => c.Text), StringComparer.OrdinalIgnoreCase)
+                : before.Count > 0 ? null : _savedAreas;
+            _areas.SuspendLayout();
+            _areas.Controls.Clear();
+            foreach (string a in areas)
+            {
+                var box = new CheckBox { Text = a, AutoSize = true, Checked = shown ? ticked.Contains(a) : ticked == null || ticked.Count == 0 || ticked.Contains(a), Margin = new Padding(0, 0, 16, 0) };
+                box.CheckedChanged += (s, e) => ShowCount();
+                _areas.Controls.Add(box);
+            }
+            _areas.ResumeLayout();
+            _areas.Visible = _areasLabel.Visible = areas.Count > 1;
+        }
+
+        /// <summary>The areas to run: every area when the row is hidden (one area only).</summary>
+        private bool AreaChosen(ClashTest t) => !_areas.Visible ||
+            _areas.Controls.OfType<CheckBox>().Any(c => c.Checked && c.Text.Equals(TestNames.AreaOf(t.DisplayName), StringComparison.OrdinalIgnoreCase));
+
         private List<ClashTest> Chosen()
         {
             var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
-            return _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && t.TestType != ClashTestType.Duplicate &&
+            return _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType != ClashTestType.Duplicate &&
                                      (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked)).ToList();
         }
 
@@ -314,7 +349,7 @@ namespace C3DProTools.Navis.ClashMatrix
         private int DuplicatesLeftOut()
         {
             var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
-            return _tests.Count(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && t.TestType == ClashTestType.Duplicate);
+            return _tests.Count(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType == ClashTestType.Duplicate);
         }
 
         private void ShowCount()
@@ -332,7 +367,7 @@ namespace C3DProTools.Navis.ClashMatrix
             if (_busy) return;
             Fill(false);   // the model may have changed since the window was filled (review finding): choose from the active one
             List<ClashTest> chosen = Chosen();
-            if (chosen.Count == 0) { Say("Tick at least one network and one test type.", true); return; }
+            if (chosen.Count == 0) { Say(_areas.Visible ? "Tick at least one network, one area and one test type." : "Tick at least one network and one test type.", true); return; }
             if (_missing.Count > 0 && MessageBox.Show(this, $"{_missing.Count} model file(s) in the project folders are not in this model, so their clashes are not checked:\n\n  " +
                     string.Join("\n  ", _missing.Take(8)) + (_missing.Count > 8 ? "\n  …" : "") + "\n\nRun anyway? (No: press \"Append them\" first.)",
                     "Run Clash Tests", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
@@ -383,6 +418,15 @@ namespace C3DProTools.Navis.ClashMatrix
             Document doc = Doc;
             if (string.IsNullOrEmpty(doc.FileName) || !string.Equals(Path.GetExtension(doc.FileName), ".nwf", StringComparison.OrdinalIgnoreCase) || !File.Exists(doc.FileName))
             { Say("Save the model as an NWF first (File > Save As), then set up the tests.", true); return; }
+            // NWC Organizer's tests end in [North]/[Central]/[South]: the matrix set-up would not recognise them and would add a
+            // second copy of every test (2026-11-28).
+            if (MatrixEngine.AllTests(doc).Any(t => TestNames.AreaOf(t.DisplayName) != TestNames.NoArea))
+            {
+                MessageBox.Show(this, "This model's clash tests were made by NWC Organizer (their names end in [North], [Central] or [South]).\n\n" +
+                    "Setting them up from the clash matrix here would add a second copy of every test. To change these tests, create a new NWF in NWC Organizer.",
+                    "Run Clash Tests", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             try
             {
                 string project = Path.GetDirectoryName(doc.FileName);
@@ -529,6 +573,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 _hard.Checked = (bool?)x.Attribute("Hard") ?? true;
                 _clearance.Checked = (bool?)x.Attribute("Clearance") ?? true;
                 foreach (string n in ((string)x.Attribute("Networks") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) nets.Add(n);
+                _savedAreas = new HashSet<string>(((string)x.Attribute("Areas") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
             }
             catch (Exception) { }
             return nets;
@@ -540,7 +585,8 @@ namespace C3DProTools.Navis.ClashMatrix
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
                 new XDocument(new XElement("ClashRun", new XAttribute("Hard", _hard.Checked), new XAttribute("Clearance", _clearance.Checked),
-                    new XAttribute("Networks", string.Join(";", _networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name))))).Save(SettingsPath);
+                    new XAttribute("Networks", string.Join(";", _networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name))),
+                    new XAttribute("Areas", string.Join(";", _areas.Controls.OfType<CheckBox>().Where(c => c.Checked).Select(c => c.Text))))).Save(SettingsPath);
             }
             catch (Exception) { }
         }

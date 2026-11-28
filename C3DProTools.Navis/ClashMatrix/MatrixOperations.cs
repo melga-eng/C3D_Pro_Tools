@@ -35,7 +35,10 @@ namespace C3DProTools.Navis.ClashMatrix
                 // The Run Clash Tests window's run, without the window: the model's own tests of the chosen networks, no Excel.
                 var nets = new HashSet<string>(MatrixDefinition.Keys((string)settings.Attribute("Networks") ?? "*"), StringComparer.OrdinalIgnoreCase);
                 bool hard = (bool?)settings.Attribute("Hard") ?? true, clearance = (bool?)settings.Attribute("Clearance") ?? true;
+                // Areas from NWC Organizer test names ("[North]"); "*" or nothing runs every area, as the window does with one area.
+                var areas = new HashSet<string>(MatrixDefinition.Keys((string)settings.Attribute("Areas") ?? "*"), StringComparer.OrdinalIgnoreCase);
                 var chosen = MatrixEngine.AllTests(doc).Where(t => (nets.Contains("*") || nets.Contains(TestNames.NetworkOf(t.DisplayName))) &&
+                                                                   (areas.Contains("*") || areas.Count == 0 || areas.Contains(TestNames.AreaOf(t.DisplayName))) &&
                                                                    t.TestType != Autodesk.Navisworks.Api.Clash.ClashTestType.Duplicate && (t.TestType == Autodesk.Navisworks.Api.Clash.ClashTestType.Clearance ? clearance : hard)).Select(t => t.Guid).ToList();
                 var rows = MatrixEngine.RunTests(doc, chosen);
                 return new XElement("Run", new XAttribute("Tests", rows.Count), new XAttribute("Errors", rows.Count(r => r.Error.Length > 0)),
