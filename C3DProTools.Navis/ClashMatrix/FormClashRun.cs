@@ -313,15 +313,20 @@ namespace C3DProTools.Navis.ClashMatrix
         /// <summary>One box per area found in the test names, ticks kept (or remembered); hidden when there is only one.</summary>
         private void FillAreas()
         {
-            var ticked = _areas.Controls.Count > 0
-                ? new HashSet<string>(_areas.Controls.OfType<CheckBox>().Where(c => c.Checked).Select(c => c.Text), StringComparer.OrdinalIgnoreCase)
-                : _savedAreas;
+            // Boxes already shown: keep exactly the user's ticks, even none (a refresh before Run must not re-tick every area).
+            // First fill: the remembered areas, or all when nothing was remembered.
+            // Another model with other areas (Central NWF -> all-areas NWF) starts again from all ticked.
             List<string> areas = TestNames.AreasInOrder(_tests.Select(t => TestNames.AreaOf(t.DisplayName)));
+            var before = _areas.Controls.OfType<CheckBox>().Select(c => c.Text).ToList();
+            bool shown = before.Count > 0 && before.SequenceEqual(areas, StringComparer.OrdinalIgnoreCase);
+            var ticked = shown
+                ? new HashSet<string>(_areas.Controls.OfType<CheckBox>().Where(c => c.Checked).Select(c => c.Text), StringComparer.OrdinalIgnoreCase)
+                : before.Count > 0 ? null : _savedAreas;
             _areas.SuspendLayout();
             _areas.Controls.Clear();
             foreach (string a in areas)
             {
-                var box = new CheckBox { Text = a, AutoSize = true, Checked = ticked == null || ticked.Count == 0 || ticked.Contains(a), Margin = new Padding(0, 0, 16, 0) };
+                var box = new CheckBox { Text = a, AutoSize = true, Checked = shown ? ticked.Contains(a) : ticked == null || ticked.Count == 0 || ticked.Contains(a), Margin = new Padding(0, 0, 16, 0) };
                 box.CheckedChanged += (s, e) => ShowCount();
                 _areas.Controls.Add(box);
             }
