@@ -64,6 +64,14 @@ namespace C3DProTools
         }
 
         public RenameRule Clone() => (RenameRule)MemberwiseClone();
+
+        public static RenameRule FromFields(string find, string replace, bool matchCase, bool regex,
+            string addPrefix, string removePrefix, string addSuffix, string removeSuffix, int caseMode, bool descriptions) => new RenameRule
+        {
+            Find = find ?? "", Replace = replace ?? "", MatchCase = matchCase, UseRegex = regex,
+            AddPrefix = addPrefix ?? "", RemovePrefix = removePrefix ?? "", AddSuffix = addSuffix ?? "", RemoveSuffix = removeSuffix ?? "",
+            CaseMode = Math.Clamp(caseMode, 0, 3), TargetDescription = descriptions
+        };
     }
 
 }

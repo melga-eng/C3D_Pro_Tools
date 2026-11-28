@@ -233,6 +233,114 @@ namespace C3DProTools.DrawingTests
             return settings.Files.Select(f => reports[f]).ToList();
         }
 
+        // The same real-project copies, with two deterministic rename candidates and a used mapping source in each.
+        private static string SeedMapping(string path) => Read(path, db =>
+        {
+            string handle;
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                var styles = (TextStyleTable)tr.GetObject(db.TextStyleTableId, OpenMode.ForWrite);
+                ObjectId source = ObjectId.Null;
+                foreach (string name in new[] { "C3DPRO_BATCH_MAP_SOURCE", "C3DPRO_BATCH_MAP_UNUSED" })
+                {
+                    var style = new TextStyleTableRecord { Name = name };
+                    ObjectId id = styles.Add(style);
+                    tr.AddNewlyCreatedDBObject(style, true);
+                    if (name.EndsWith("SOURCE")) source = id;
+                }
+                var table = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                var model = (BlockTableRecord)tr.GetObject(table[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                var text = new DBText { TextString = "Batch mapping regression", Height = 1, TextStyleId = source };
+                model.AppendEntity(text);
+                tr.AddNewlyCreatedDBObject(text, true);
+                handle = text.Handle.ToString();
+                tr.Commit();
+            }
+            db.SaveAs(path, DwgVersion.Current);
+            return handle;
+        });
+
+        private static void VerifyRenameAndMapping(Action<string> log)
+        {
+            Require(File.Exists(template), "Rename/mapping regression requires a template in style-batch.json.");
+            var handles = copies.ToDictionary(p => p, SeedMapping);
+            var start = copies.ToDictionary(p => p, p => Read(p, StyleBatchIntegrity.Read));
+            var rule = new RenameRule { Find = "^C3DPRO_BATCH_MAP_(SOURCE|UNUSED)$", Replace = "ZZ-C3DPRO_BATCH_MAP_$1", UseRegex = true };
+            var run = new StyleBatchSettings { Files = copies.ToList(), Options = new BatchOptions { Rename = true, Rule = rule, Overwrite = true } };
+            var renamed = StyleBatchOperation.Run(run, log).ToList();
+            foreach (var r in renamed)
+            {
+                Require(r.Status == "Done" && r.Renamed == 2, "Rename counts failed: " + r.ReportLine());
+                Read(r.Output, db =>
+                {
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        var styles = (TextStyleTable)tr.GetObject(db.TextStyleTableId, OpenMode.ForRead);
+                        Require(styles.Has("ZZ-C3DPRO_BATCH_MAP_SOURCE") && styles.Has("ZZ-C3DPRO_BATCH_MAP_UNUSED")
+                            && !styles.Has("C3DPRO_BATCH_MAP_SOURCE") && !styles.Has("C3DPRO_BATCH_MAP_UNUSED"), "Rename missing after reopen.");
+                    }
+                    Require(Count(db) == r.StylesAfter && r.StylesBefore == r.StylesAfter, "Rename report differs after reopen.");
+                    start[r.File].RequirePreserved(StyleBatchIntegrity.Read(db));
+                    return true;
+                });
+            }
+            Require(renamed.Count == copies.Count, "Rename did not process every drawing.");
+
+            var snapshots = copies.Concat(new[] { template, readOnly, locked }).ToDictionary(p => p, Hash);
+            BatchMappingCollection collected;
+            File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+            try
+            {
+                using (File.Open(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    collected = StyleBatchMapping.Collect(template,
+                        copies.Concat(new[] { copies[0], readOnly, locked, AcadApp.DocumentManager.MdiActiveDocument.Database.Filename }), file =>
+                        {
+                            Require(HostApplicationServices.WorkingDatabase == AcadApp.DocumentManager.MdiActiveDocument.Database,
+                                "Collector callback received a side WorkingDatabase.");
+                            if (file.Status == "Read") using (File.Open(file.File, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                        });
+            }
+            finally { File.SetAttributes(readOnly, FileAttributes.Normal); }
+            foreach (var snapshot in snapshots) Require(Hash(snapshot.Key).SequenceEqual(snapshot.Value), "Make mapping changed a file: " + snapshot.Key);
+            using (File.Open(template, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+            Require(collected.Files.Count(f => f.Status == "Read") == copies.Count && collected.Files.Count(f => f.Status == "Skipped") == 3,
+                "Collector did not skip open/locked/read-only drawings or deduplicate paths.");
+            Require(collected.Files.Where(f => f.Status == "Skipped").All(f => f.Note.Length > 0), "Skipped collection file needs a note.");
+            var source = collected.Sources.Single(s => s.Collection == "AutoCAD/Text Styles" && s.Name == "ZZ-C3DPRO_BATCH_MAP_SOURCE");
+            Require(source.Count == copies.Count, "Non-standard union drawing count differs.");
+            Require(!collected.Sources.Any(s => s.Collection == "AutoCAD/Text Styles" && s.Name == "C3DPRO_BATCH_TEMPLATE"), "Template style marked non-standard.");
+            var target = collected.Template.Single(s => s.Collection == source.Collection && s.Name == "C3DPRO_BATCH_TEMPLATE");
+            string mapPath = Path.Combine(work, "collected-map.json");
+            StyleOperations.SaveMapping(mapPath, new List<StyleMapEntry> { new StyleMapEntry { Collection = source.Collection, From = source.Name, To = target.Name } });
+            run.Options = new BatchOptions { ApplyMapping = true, MappingPath = mapPath, TemplatePath = template, Overwrite = true };
+            var mapped = StyleBatchOperation.Run(run, log).ToList();
+            Require(mapped.Count == copies.Count, "Mapping did not process every drawing.");
+            foreach (var r in mapped)
+            {
+                Require(r.Status == "Done" && r.Merged == 1, "Mapping counts failed: " + r.ReportLine());
+                Read(r.Output, db =>
+                {
+                    Require(Count(db) == r.StylesAfter && r.StylesBefore + r.Imported - r.Merged == r.StylesAfter,
+                        "Mapping report differs after reopen.");
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        var styles = (TextStyleTable)tr.GetObject(db.TextStyleTableId, OpenMode.ForRead);
+                        Require(!styles.Has(source.Name), "Mapped source still exists.");
+                        Require(db.TryGetObjectId(new Handle(Convert.ToInt64(handles[r.File], 16)), out ObjectId id), "Mapping text missing.");
+                        var text = (DBText)tr.GetObject(id, OpenMode.ForRead);
+                        Require(!text.TextStyleId.IsNull && !text.TextStyleId.IsErased
+                            && ((TextStyleTableRecord)tr.GetObject(text.TextStyleId, OpenMode.ForRead)).Name == target.Name,
+                            "Mapped text did not move to the standard style.");
+                    }
+                    var integrity = StyleBatchIntegrity.Read(db);
+                    start[r.File].RequirePreserved(integrity);
+                    Require(integrity.InvalidObjects == start[r.File].InvalidObjects, "Mapping lost a Civil object style.");
+                    return true;
+                });
+                log("RENAME/MAPPING REOPEN VERIFIED " + Path.GetFileName(r.File));
+            }
+        }
+
         [CommandMethod("C3DPROSTYLEBATCHVERIFY", CommandFlags.Session)]
         public void Verify()
         {
@@ -316,6 +424,7 @@ namespace C3DProTools.DrawingTests
                     && failure.Imported + failure.Merged + failure.Renamed + failure.Deleted == 0, "Required failure did not report zero saved changes.");
                 Require(Hash(copies[0]).SequenceEqual(unchanged)
                     && Hash(Path.ChangeExtension(copies[0], ".bak")).SequenceEqual(backupBeforeFailure), "Failed operation saved a drawing or backup.");
+                VerifyRenameAndMapping(Log);
                 foreach (var original in originals) Require(Hash(original.Key).SequenceEqual(original.Value), "Original drawing changed: " + original.Key);
                 File.WriteAllText(Path.Combine(work, "results.json"), JsonSerializer.Serialize(results, StyleBatchSettings.Json));
                 Require(HostApplicationServices.WorkingDatabase == doc.Database, "WorkingDatabase changed after reopen checks.");
