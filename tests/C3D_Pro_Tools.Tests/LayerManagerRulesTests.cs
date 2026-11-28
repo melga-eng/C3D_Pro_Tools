@@ -41,6 +41,16 @@ namespace C3DProTools.Tests
         }
 
         [Fact]
+        public void CivilStyleReasonProtectsEvenWhenAutoCadPurgeAllowsTheLayer()
+        {
+            var fact = L("C-ROAD-PROF-TEXT", unused: true);
+            fact.CivilUse = "used by Civil 3D style Road profile view";
+            Assert.Equal(fact.CivilUse, LayerManagerRules.CannotDelete(fact));
+            fact.Model = 3;
+            Assert.Equal(fact.CivilUse, LayerManagerRules.CannotDelete(fact));
+        }
+
+        [Fact]
         public void MergeRefusesLayersFrozenInAViewport()
         {
             Assert.Null(LayerManagerRules.CannotMerge(new[] { L("A"), L("B") }, "C"));
