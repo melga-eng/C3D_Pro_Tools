@@ -278,4 +278,35 @@ public sealed class RunClashTestsModelFileTests
     [Fact]
     public void Short_names_keep_the_document_number() =>
         Assert.Equal("XX-460204", ModelFiles.Short(@"C:\a\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc"));
+
+    // 2026-11-28: the user wants MV 460204 only in the Central MV set (NWC Organizer's whole-file sets).
+    const string Mv203 = @"D:\Pinnacle Working Files\_General Files\01-Clash Matrix Models\01-Dry Networks (Central)\01-MV\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460203.nwc";
+    const string Mv204 = @"D:\Pinnacle Working Files\_General Files\01-Clash Matrix Models\01-Dry Networks (Central)\01-MV\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc";
+
+    [Fact]
+    public void A_file_set_shows_only_the_file_names() =>
+        Assert.Equal("SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460203.nwc;SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc",
+            ModelFiles.FileSetText(new[] { Mv203, @"\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc" }));
+
+    [Fact]
+    public void Removing_a_name_keeps_the_other_files_value_exactly() =>
+        Assert.Equal(new[] { Mv204 }, ModelFiles.FileSetValues(" sw00650052000c-c00110-fcc-zz-mod-el-xx-460204.nwc ; ", new[] { Mv203, Mv204 }));
+
+    [Fact]
+    public void A_new_name_is_found_by_file_name() =>
+        Assert.Equal(new[] { Mv204, @"\AF00020136002D-C00002-JCB-ZZ-MOD-EL-XX-048491-N4.nwc" },
+            ModelFiles.FileSetValues("SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc;AF00020136002D-C00002-JCB-ZZ-MOD-EL-XX-048491-N4.nwc", new[] { Mv203, Mv204 }));
+
+    [Fact]
+    public void Same_named_files_in_two_folders_are_both_kept() =>
+        Assert.Equal(new[] { @"D:\P\North\utilities.nwc", @"D:\P\Central\utilities.nwc" },
+            ModelFiles.FileSetValues("utilities.nwc", new[] { @"D:\P\North\utilities.nwc", @"D:\P\Central\utilities.nwc", @"D:\P\other.nwc" }));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ; ")]
+    [InlineData(@"01-MV\x.nwc")]
+    [InlineData("x.nwc|!Layer")]
+    public void An_empty_list_or_a_folder_is_refused(string text) =>
+        Assert.Throws<ArgumentException>(() => ModelFiles.FileSetValues(text, new[] { Mv203 }));
 }
