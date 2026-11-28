@@ -20,7 +20,7 @@ namespace C3DProTools
 
         private readonly TextBox _txtFolder = StyleUi.Box("Folder with drawings");
         private readonly CheckBox _chkSub = new CheckBox { Text = "Include subfolders", AutoSize = true, Margin = new Padding(3, 8, 3, 3) };
-        private readonly ListView _files = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, BorderStyle = BorderStyle.None };
+        private readonly ListView _files = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, BorderStyle = BorderStyle.None, ShowItemToolTips = true };
         private readonly CheckBox _corridors = Opt("Corridors and assemblies"), _surfaces = Opt("Surfaces"), _alignments = Opt("Alignments, profiles, views and frames"),
             _cogo = Opt("COGO points and point groups"), _featureLines = Opt("Feature lines, gradings and sites"), _parcels = Opt("Parcels and catchments"),
             _labels = Opt("Civil 3D labels and tables"), _annotations = Opt("CAD texts, dimensions, leaders and tables"), _blocks = Opt("Blocks, images and PDFs"),
@@ -180,7 +180,26 @@ namespace C3DProTools
             _gravity.Text = ""; _pressure.Text = "";
         }
 
-        private void SetOptions(bool value) { foreach (CheckBox c in Options()) c.Checked = value; if (!value) _purge.Checked = true; }
+        private void SetOptions(bool value)
+        {
+            foreach (CheckBox c in Options()) c.Checked = value;
+            if (value) return;
+            // Clear means nothing is removed but the purge: networks, xrefs and data shortcuts too (review finding).
+            _purge.Checked = true;
+            _xrefs.SelectedIndex = 0; _dataRefs.SelectedIndex = 0;
+            _gravity.Text = ""; _pressure.Text = "";
+        }
+
+        /// <summary>Everything the run will remove, for the confirmation (ticked kinds, networks, xrefs, data shortcuts).</summary>
+        private string RemovedText(CleanBatchOptions o)
+        {
+            var parts = Options().Where(c => c.Checked && c != _purge).Select(c => c.Text.ToLowerInvariant()).ToList();
+            if (o.GravityNetworks.Count > 0) parts.Add("gravity networks " + string.Join(", ", o.GravityNetworks));
+            if (o.PressureNetworks.Count > 0) parts.Add("pressure networks " + string.Join(", ", o.PressureNetworks));
+            if (o.Xrefs != "Keep") parts.Add("xrefs: " + XrefChoices.First(c => c.value == o.Xrefs).text.ToLowerInvariant());
+            if (o.DataReferences != "Leave") parts.Add("data shortcuts: " + DataRefChoices.First(c => c.value == o.DataReferences).text.ToLowerInvariant());
+            return parts.Count == 0 ? "nothing (purge only)" : string.Join(", ", parts);
+        }
 
         private CleanBatchSettings Choices() => new CleanBatchSettings
         {
@@ -253,14 +272,15 @@ namespace C3DProTools
         {
             if (_running) return;
             CleanBatchSettings settings = Choices();
+            // The ticked list is the whole run: the engine would add every drawing of Folder again, unticked ones too.
+            settings.Folder = ""; settings.IncludeSubfolders = false;
             List<ListViewItem> rows = _files.Items.Cast<ListViewItem>().Where(i => i.Checked).ToList();
             if (rows.Count == 0) { _status.Text = "Tick the drawings to clean."; return; }
             string why;
             try { why = CleanBatchOperation.Validate(settings, settings.Files); }
             catch (Exception ex) { why = ex.Message; }
             if (why != null) { _status.Text = why; MessageBox.Show(this, why, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            string removed = string.Join(", ", Options().Where(c => c.Checked && c != _purge).Select(c => c.Text.ToLowerInvariant()));
-            if (MessageBox.Show(this, $"Clean {rows.Count} drawing(s)?\n\nRemoved from each copy: {(removed.Length == 0 ? "nothing (purge only)" : removed)}." +
+            if (MessageBox.Show(this, $"Clean {rows.Count} drawing(s)?\n\nRemoved from each copy: {RemovedText(settings.Options)}." +
                     $"\n\nCleaned copies go into {settings.OutputFolder}. The original drawings are not changed.",
                     Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             SaveChoices();
@@ -282,7 +302,10 @@ namespace C3DProTools
                         row.SubItems[4].Text = r.SheetsRemoved.ToString();
                         row.SubItems[5].Text = r.Purged.ToString();
                         row.SubItems[6].Text = r.BytesAfter > 0 ? $"{r.BytesBefore / 1048576.0:0.#} > {r.BytesAfter / 1048576.0:0.#}" : "";
-                        row.SubItems[7].Text = r.Status.StartsWith("Failed", StringComparison.Ordinal) ? r.Status.Substring(7).Trim() + " " + r.Note : r.Note;
+                        string note = r.Status.StartsWith("Failed", StringComparison.Ordinal) ? r.Status.Substring(7).Trim() + " " + r.Note : r.Note;
+                        // The engine lists every object it could not delete; the row shows the start, the tooltip a bit more.
+                        row.SubItems[7].Text = note.Length > 300 ? note.Substring(0, 300) + "…" : note;
+                        row.ToolTipText = note.Length > 2000 ? note.Substring(0, 2000) + "…" : note;
                         row.ForeColor = r.Status.StartsWith("Failed", StringComparison.Ordinal) ? StyleUi.Danger : r.Status == "Skipped" ? StyleUi.Muted : r.Status == "Done" ? ForeColor : Color.DarkOrange;
                         row.EnsureVisible();
                     }

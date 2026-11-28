@@ -1,0 +1,5 @@
+Branches: feature/clean-batch-engine (Codex) + feature/clean-batch-window (Claude), combined and merged to main 2026-11-28.
+Changed: Drawing Cleaner > "Batch: many drawings..." opens Batch Clean Up (drawings/folders, options from the cleaner, output folder, name ending, results per drawing); engine CleanBatchOperation cleans each drawing unopened and saves a staged cleaned copy; C3DPROCLEANBATCH runs it from a settings JSON.
+Checked: tests/drawing/clean-batch.scr (CleanBatchFixture) on copies of IFC Tile 105, REF_BLOCK, AF...000004, TEST DRAWING: PASS (sources byte-identical, outputs reopen, counts match, networks intact by name, locked/read-only/open skipped; TEST DRAWING 161 -> 31 MB).
+Review: cross-review; Claude on engine: no findings (note capped in the window); Codex on window: unticked drawings were cleaned (Folder re-expanded) and Clear left network/xref/data-shortcut removals on: both fixed.
+Not checked: the window clicked by the user; 000004's dead data-shortcut network is listed twice, the purge drops the phantom entry (parts kept).

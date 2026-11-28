@@ -197,8 +197,13 @@ namespace C3DProTools.DrawingTests
                     Require(r.Status.StartsWith("Done") && File.Exists(r.Output), copy + ": " + r.Status);
                     Census after = Read(r.Output, Count); // the saved file must reopen, not merely exist
                     Require(after.Geometry == 0, "CAD geometry remains: " + copy);
-                    Require(before[copy].Networks.Count == after.Networks.Count && before[copy].Networks.All(p =>
-                        after.Networks.TryGetValue(p.Key, out string value) && value == p.Value), "Network/pipe/structure counts changed: " + copy);
+                    // By network name, each name's fullest copy: a dead data-shortcut network is listed twice under one name
+                    // (000004, see Rebuild Network 2026-11-17) and the purge drops the phantom entry; its parts stay.
+                    Dictionary<string, string> ByName(Census c) => c.Networks.Values.GroupBy(v => v.Substring(0, v.IndexOf('/')))
+                        .ToDictionary(g => g.Key, g => g.OrderByDescending(v => v.Split('/').Skip(1).Sum(n => int.Parse(n))).First());
+                    var namesBefore = ByName(before[copy]); var namesAfter = ByName(after);
+                    Require(namesBefore.Count == namesAfter.Count && namesBefore.All(p => namesAfter.TryGetValue(p.Key, out string value) && value == p.Value),
+                        "Network/pipe/structure counts changed: " + copy + " BEFORE " + string.Join(", ", namesBefore.Values.OrderBy(v => v)) + " AFTER " + string.Join(", ", namesAfter.Values.OrderBy(v => v)));
                     Require(before[copy].Sheets - after.Sheets == r.SheetsRemoved, "Sheet removal count differs after reopen.");
                     Require(new FileInfo(copy).Length == r.BytesBefore && new FileInfo(r.Output).Length == r.BytesAfter, "Byte counts differ.");
                     // Independent replay on an unsaved side database checks every report counter, then compares its
