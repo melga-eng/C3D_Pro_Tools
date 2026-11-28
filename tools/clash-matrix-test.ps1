@@ -4,13 +4,15 @@ param(
     [string]$NwfName = 'KSIA-Central Dry Networks-Clash Matrix.nwf',
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
     # acceptance (Codex's full check) or runtests (the Run Clash Tests window's run: -Networks '04 ICT;01 MV', or '*')
-    [ValidateSet('acceptance','runtests','runwindow')][string]$Operation = 'acceptance',
+    [ValidateSet('acceptance','runtests','runwindow','dumpsets')][string]$Operation = 'acceptance',
     [string]$Networks = '*',
     # runtests: areas from NWC Organizer test names ('North;Central'), '*' = all
     [string]$Areas = '*',
     # Copy only the NWF and let it load the project's own model files (read only). For NWFs whose search sets name each
     # model by its full path (NWC Organizer), which no longer match once the models are copied.
-    [switch]$ReadOriginalModels
+    [switch]$ReadOriginalModels,
+    # dumpsets: the selection sets to describe ('HIDE;Transparant'), read only
+    [string]$Sets = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -40,7 +42,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Automation host build failed.' }
 $request = Join-Path $run 'request.xml'
 $xml = New-Object System.Xml.XmlDocument
 $root = $xml.CreateElement('Request'); [void]$xml.AppendChild($root)
-$root.SetAttribute('Operation', $Operation); $root.SetAttribute('Networks', $Networks); $root.SetAttribute('Areas', $Areas); $root.SetAttribute('Project', $copy); if (-not $ReadOriginalModels) { $root.SetAttribute('RedirectSourceRoot', $projectFull) }
+$root.SetAttribute('Operation', $Operation); $root.SetAttribute('Networks', $Networks); $root.SetAttribute('Areas', $Areas); $root.SetAttribute('Sets', $Sets); $root.SetAttribute('Project', $copy); if (-not $ReadOriginalModels) { $root.SetAttribute('RedirectSourceRoot', $projectFull) }
 $xml.Save($request)
 $hostExe = Join-Path $repo "ClashMatrix.Automation\bin\$Configuration\net48\ClashMatrix.Automation.exe"
 $fixture = Join-Path $repo "tests\drawing\ClashMatrix\bin\$Configuration\net48\ClashMatrixFixture.dll"
