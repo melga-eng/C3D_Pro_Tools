@@ -44,6 +44,34 @@ namespace C3DProTools.Navis.ClashMatrix
             return ex.Count == 0 ? text : text + "|!" + string.Join(";", ex);
         }
 
+        /// <summary>
+        /// A whole-model-file set (NWC Organizer, 2026-11-28) on the Sets page: the file names it picks, ";" between.
+        /// A value may be a full path ("D:\...\x.nwc") or "\x.nwc"; the page shows "x.nwc".
+        /// </summary>
+        public static string FileSetText(IEnumerable<string> values) =>
+            string.Join(";", values.Select(FileOfValue).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// The set values for the typed file names: a name the set already had keeps its exact original value (nothing changes
+        /// for it); a new name becomes "\name" (found by file name, so a moved project folder keeps working).
+        /// </summary>
+        public static List<string> FileSetValues(string text, IEnumerable<string> originals)
+        {
+            var names = (text ?? "").Split(';').Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (names.Count == 0) throw new ArgumentException("Type at least one model file name.");
+            var bad = names.FirstOrDefault(n => n.IndexOfAny(new[] { '|', '\\', '/', '*', '?' }) >= 0);
+            if (bad != null) throw new ArgumentException("Type file names only (no folders or |): " + bad);
+            var old = (originals ?? Enumerable.Empty<string>()).ToList();
+            return names.Select(n => old.FirstOrDefault(o => FileOfValue(o).Equals(n, StringComparison.OrdinalIgnoreCase)) ?? "\\" + n).ToList();
+        }
+
+        static string FileOfValue(string value)
+        {
+            string v = (value ?? "").Trim();
+            int at = v.LastIndexOfAny(new[] { '\\', '/' });
+            return at >= 0 ? v.Substring(at + 1) : v;
+        }
+
         /// <summary>The short name the Sets page shows for a model: the last two dash parts of the file name ("EL-XX-460204" → "XX-460204").</summary>
         public static string Short(string path)
         {

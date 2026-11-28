@@ -52,6 +52,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "editcases") return EditCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "finish") return FinishCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "runwindow") return RunWindow(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
             reportPath = args[2]; checks = new XElement("Acceptance", new XAttribute("Nwf", doc.FileName));
@@ -147,6 +148,37 @@ public sealed class ClashMatrixFixture : AddInPlugin
         {
             if (checks == null) checks = new XElement("Acceptance"); checks.SetAttributeValue("Passed", false); checks.Add(new XElement("Exception", ex.ToString())); new XDocument(checks).Save(args[2]); return 1;
         }
+    }
+
+    /// <summary>
+    /// 2026-11-28 (user: "MV has 203 and 204, I want 204 only"): on an NWC Organizer NWF copy, the Search sets tab's code
+    /// drops 460203 from Central / Working networks / MV, reads it back and runs the Central MV tests.
+    /// </summary>
+    static XElement EditFileSet(Document doc)
+    {
+        var x = new XElement("EditFileSet", new XAttribute("Nwf", doc.FileName));
+        void Check(string name, bool ok, string detail = "") => x.Add(new XElement("Check", new XAttribute("Name", name), new XAttribute("Passed", ok), detail));
+        MatrixEngine.SetRow Mv() => MatrixEngine.ReadSets(doc).Single(r => r.Folder == "Central/Working networks" && r.Set == "MV");
+        var before = Mv();
+        Check("Central MV set is editable as model files", before.Editable && before.Property == "FILE" && before.LooksIn == "Model file", before.LooksIn + " | " + before.LooksFor);
+        Check("It lists 460203 and 460204", before.LooksFor.Contains("460203.nwc") && before.LooksFor.Contains("460204.nwc"), before.LooksFor);
+        string keep = before.LooksFor.Split(';').Single(n => n.Contains("460204"));
+        string original204 = before.FileValues.Single(v => v.Contains("460204"));
+        int itemsBefore = MatrixEngine.SearchFor(before, before.LooksFor).FindAll(doc, false).Count;
+        before.LooksFor = keep;
+        int preview = MatrixEngine.SearchFor(before, keep).FindAll(doc, false).Count;
+        Check("Live count drops to one model file", itemsBefore == 2 && preview == 1, itemsBefore + " -> " + preview);
+        MatrixEngine.EditSets(doc, new[] { before });
+        var after = Mv();
+        Check("Read back: only 460204, still editable", after.Editable && after.LooksFor == keep && after.Items == 1, after.LooksFor + " | items " + after.Items);
+        Check("460204 keeps its exact original value", after.FileValues.Count == 1 && after.FileValues[0] == original204, after.FileValues.FirstOrDefault());
+        Check("Same set (Guid kept)", after.Id == before.Id);
+        var mvCentral = MatrixEngine.AllTests(doc).Where(t => TestNames.NetworkOf(t.DisplayName) == "01 MV" && TestNames.AreaOf(t.DisplayName) == "Central" && t.TestType != ClashTestType.Duplicate).Select(t => t.Guid).ToList();
+        var rows = MatrixEngine.RunTests(doc, mvCentral);
+        Check("Central MV tests run with 460204 only", rows.Count > 0 && rows.All(r => r.Error.Length == 0), rows.Count + " tests, " + rows.Sum(r => r.Total) + " clashes; errors: " + string.Join("; ", rows.Where(r => r.Error.Length > 0).Select(r => r.Test + ": " + r.Error)));
+        x.Add(rows.Select(r => new XElement("Test", new XAttribute("Name", r.Test), new XAttribute("Total", r.Total))));
+        x.SetAttributeValue("Passed", x.Elements("Check").All(c => (bool)c.Attribute("Passed")));
+        return x;
     }
 
     /// <summary>Read only: what the named selection sets contain (search conditions, or the explicit items grouped by model

@@ -352,7 +352,31 @@ namespace C3DProTools.Navis.ClashMatrix
             public bool Editable { get; set; }
             public int Items { get; set; }
             public string Models { get; set; } = "";
+            /// <summary>FILE sets (whole model files, NWC Organizer): the exact original values and where the search looks.</summary>
+            public List<string> FileValues { get; set; } = new List<string>();
+            public SearchLocations Locations { get; set; } = SearchLocations.DescendantsAndSelf;
         }
+
+        /// <summary>
+        /// A whole-model-file search as NWC Organizer makes it: every item, one OR group per file on the partition file name,
+        /// pruned below a match. 2026-11-28: the user wants to drop MV 460203 from the Central MV set.
+        /// </summary>
+        static Search FileSearch(IList<string> values, SearchLocations locations)
+        {
+            var search = new Search(); search.Selection.SelectAll(); search.Locations = locations; search.PruneBelowMatch = true;
+            bool first = true;
+            foreach (string value in values)
+            {
+                var condition = SearchCondition.HasPropertyByName("LcOaNode", "LcOaPartitionFilename").DisplayStringContains(value).IgnoreStringValueCase();
+                if (first) { search.SearchConditions.Add(condition); first = false; } else search.SearchConditions.AddGroup(new[] { condition });
+            }
+            return search;
+        }
+
+        /// <summary>The search a Sets-page row would have with this text (the live count and Save use the same).</summary>
+        public static Search SearchFor(SetRow row, string text) => row.Property == "FILE"
+            ? FileSearch(ModelFiles.FileSetValues(text, row.FileValues), row.Locations)
+            : Search(new MatrixSet { Key = row.Set, Name = row.Set, Property = row.Property, Patterns = text });
 
         /// <summary>Every search set: what it looks for and which loaded models it finds.</summary>
         public static List<SetRow> ReadSets(Document doc)
@@ -400,6 +424,22 @@ namespace C3DProTools.Navis.ClashMatrix
         /// <summary>Reads a search back into the matrix's text form when it is one this tool makes (contains, one property, excluded layers).</summary>
         static void Describe(Search search, SetRow row)
         {
+            // Whole-model-file sets (NWC Organizer): editable as a list of file names when they rebuild exactly.
+            var conditions = search.SearchConditions.Cast<SearchCondition>().ToList();
+            if (conditions.Count > 0 && conditions.All(c => (c.PropertyCombinedName?.Name ?? "") == "LcOaPartitionFilename" &&
+                    c.Comparison == SearchConditionComparison.DisplayStringContains && (c.Options & SearchConditionOptions.NegateCondition) == 0 &&
+                    c.Value != null && c.Value.ToDisplayString().Length > 0))
+            {
+                var values = conditions.Select(c => c.Value.ToDisplayString()).ToList();
+                bool sameFiles = false;
+                try { sameFiles = search.ValueEquals(FileSearch(values, search.Locations)); } catch (Exception) { }
+                if (sameFiles)
+                {
+                    row.Property = "FILE"; row.Editable = true; row.LooksIn = "Model file"; row.FileValues = values; row.Locations = search.Locations;
+                    row.LooksFor = ModelFiles.FileSetText(values);
+                    return;
+                }
+            }
             var includes = new List<string>(); var excluded = new List<string>(); string prop = null; bool simple = true; var all = new List<string>();
             foreach (SearchCondition c in search.SearchConditions)
             {
@@ -441,7 +481,7 @@ namespace C3DProTools.Navis.ClashMatrix
                     if (!r.Editable) continue;
                     var old = doc.SelectionSets.ResolveGuid(r.Id) as SelectionSet ?? throw new InvalidOperationException("The set " + r.Set + " is no longer in the model.");
                     var copy = (SelectionSet)old.CreateCopy();
-                    copy.CopyFrom(Search(new MatrixSet { Key = r.Set, Name = r.Set, Property = r.Property, Patterns = r.LooksFor }));
+                    copy.CopyFrom(SearchFor(r, r.LooksFor));
                     copy.Guid = old.Guid;
                     var location = SetLocation(doc, old.Guid); doc.SelectionSets.ReplaceWithCopy(location.Item1, location.Item2, copy);
                 }

@@ -238,7 +238,7 @@ namespace C3DProTools.Navis.ClashMatrix
         private Control SetsStep()
         {
             TableLayoutPanel card = Card("", "Search sets", "Each set picks the model items whose Source file (or layer, or name) contains the text in \"Looks for\". " +
-                "Several texts: separate them with ;   Leave layers out: add |! and the layer names.   Change a text, check what it finds, then press Save changes. Red rows find nothing.",
+                "Several texts: separate them with ;   Leave layers out: add |! and the layer names.   Model file sets (from NWC Organizer) list whole model files: delete a file name to leave that model out.   Change a text, check what it finds, then press Save changes. Red rows find nothing.",
                 new Padding(12, 12, 12, 6), out TableLayoutPanel t);
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -526,12 +526,17 @@ namespace C3DProTools.Navis.ClashMatrix
             if (r.LooksFor == r.Original) { _sets.InvalidateRow(index); return; }
             try
             {
-                SearchPatterns.Parse(r.LooksFor);
-                var search = MatrixEngine.Search(new MatrixSet { Key = r.Set, Name = r.Set, Property = r.Property, Patterns = r.LooksFor });
+                if (r.Property != "FILE") SearchPatterns.Parse(r.LooksFor);
+                var search = MatrixEngine.SearchFor(r, r.LooksFor);
                 int n = search.FindAll(Doc, false).Count;
-                Say($"{r.Set}: would find {n} item(s) with \"{r.LooksFor}\". Press Save changes to change the set.", n == 0);
+                Say(r.Property == "FILE"
+                    ? $"{r.Set}: would pick {n} model file(s). Press Save changes to change the set."
+                    : $"{r.Set}: would find {n} item(s) with \"{r.LooksFor}\". Press Save changes to change the set.", n == 0);
             }
-            catch (Exception ex) { Say($"{r.Set}: {ex.Message}  Example: FCC-ZZ-MOD-EL-XX-4503;FCC-ZZ-MOD-EL-XX-MVDB|!SwdrPipe", true); }
+            catch (Exception ex)
+            {
+                Say($"{r.Set}: {ex.Message}  Example: " + (r.Property == "FILE" ? "SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc;SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460203.nwc" : "FCC-ZZ-MOD-EL-XX-4503;FCC-ZZ-MOD-EL-XX-MVDB|!SwdrPipe"), true);
+            }
             _sets.InvalidateRow(index);
         }
 
@@ -544,7 +549,7 @@ namespace C3DProTools.Navis.ClashMatrix
             var changed = _setRows.Where(r => r.Editable && r.LooksFor != r.Original).ToList();
             if (changed.Count == 0) { Say("No set text was changed."); return; }
             foreach (var r in changed)
-                try { SearchPatterns.Parse(r.LooksFor); }
+                try { MatrixEngine.SearchFor(r, r.LooksFor); }   // checks the text as its kind of set (file names or patterns)
                 catch (Exception ex) { Say($"{r.Set}: {ex.Message} Nothing was saved.", true); return; }
             try
             {

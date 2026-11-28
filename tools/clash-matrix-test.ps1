@@ -1,10 +1,10 @@
-<# Runs the Navisworks Clash Matrix acceptance test on a complete project COPY. Never uses an existing user process. #>
+﻿<# Runs the Navisworks Clash Matrix acceptance test on a complete project COPY. Never uses an existing user process. #>
 param(
     [string]$Project = 'D:\Pinnacle Working Files\_General Files\01-Clash Matrix Models',
     [string]$NwfName = 'KSIA-Central Dry Networks-Clash Matrix.nwf',
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
     # acceptance (Codex's full check) or runtests (the Run Clash Tests window's run: -Networks '04 ICT;01 MV', or '*')
-    [ValidateSet('acceptance','runtests','runwindow','dumpsets')][string]$Operation = 'acceptance',
+    [ValidateSet('acceptance','runtests','runwindow','dumpsets','editfileset')][string]$Operation = 'acceptance',
     [string]$Networks = '*',
     # runtests: areas from NWC Organizer test names ('North;Central'), '*' = all
     [string]$Areas = '*',
@@ -53,3 +53,4 @@ $testExit = $LASTEXITCODE
 if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
 Write-Host "Evidence: $run"
 if ($testExit -ne 0) { throw "Navisworks acceptance test failed ($testExit). See $report" }
+
