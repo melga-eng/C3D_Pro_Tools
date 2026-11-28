@@ -297,6 +297,11 @@ public sealed class RunClashTestsModelFileTests
         Assert.Equal(new[] { Mv204, @"\AF00020136002D-C00002-JCB-ZZ-MOD-EL-XX-048491-N4.nwc" },
             ModelFiles.FileSetValues("SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc;AF00020136002D-C00002-JCB-ZZ-MOD-EL-XX-048491-N4.nwc", new[] { Mv203, Mv204 }));
 
+    [Fact]
+    public void Same_named_files_in_two_folders_are_both_kept() =>
+        Assert.Equal(new[] { @"D:\P\North\utilities.nwc", @"D:\P\Central\utilities.nwc" },
+            ModelFiles.FileSetValues("utilities.nwc", new[] { @"D:\P\North\utilities.nwc", @"D:\P\Central\utilities.nwc", @"D:\P\other.nwc" }));
+
     [Theory]
     [InlineData("")]
     [InlineData(" ; ")]

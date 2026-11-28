@@ -62,7 +62,13 @@ namespace C3DProTools.Navis.ClashMatrix
             var bad = names.FirstOrDefault(n => n.IndexOfAny(new[] { '|', '\\', '/', '*', '?' }) >= 0);
             if (bad != null) throw new ArgumentException("Type file names only (no folders or |): " + bad);
             var old = (originals ?? Enumerable.Empty<string>()).ToList();
-            return names.Select(n => old.FirstOrDefault(o => FileOfValue(o).Equals(n, StringComparison.OrdinalIgnoreCase)) ?? "\\" + n).ToList();
+            // Every original value with that name stays: two same-named files in different folders are kept or removed
+            // together, never one silently (review finding).
+            return names.SelectMany(n =>
+            {
+                var same = old.Where(o => FileOfValue(o).Equals(n, StringComparison.OrdinalIgnoreCase)).ToList();
+                return same.Count > 0 ? same : new List<string> { "\\" + n };
+            }).ToList();
         }
 
         static string FileOfValue(string value)
