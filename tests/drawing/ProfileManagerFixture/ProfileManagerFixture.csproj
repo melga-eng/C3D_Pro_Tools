@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test only: never referenced by the product or installer. NETLOAD after the product DLL. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>ProfileManagerFixture</AssemblyName>
+    <NoWarn>MSB3277</NoWarn>
+    <AutoCAD2026Dir Condition=" '$(AutoCAD2026Dir)' == '' ">C:\Program Files\Autodesk\AutoCAD 2026\</AutoCAD2026Dir>
+    <AcadDir>$([MSBuild]::EnsureTrailingSlash('$(AutoCAD2026Dir)'))</AcadDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile against the full dev DLL already built by build.ps1. Do not copy another product DLL to NETLOAD. -->
+    <Reference Include="C3D_Pro_Tools"><HintPath>..\..\..\C3D_Pro_Tools\bin\$(Configuration)\net10.0-windows\C3D_Pro_Tools.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="acmgd"><HintPath>$(AcadDir)acmgd.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="acdbmgd"><HintPath>$(AcadDir)acdbmgd.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="accoremgd"><HintPath>$(AcadDir)accoremgd.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="AecBaseMgd"><HintPath>$(AcadDir)Aca\AecBaseMgd.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="AeccDbMgd"><HintPath>$(AcadDir)C3D\AeccDbMgd.dll</HintPath><Private>False</Private></Reference>
+  </ItemGroup>
+</Project>

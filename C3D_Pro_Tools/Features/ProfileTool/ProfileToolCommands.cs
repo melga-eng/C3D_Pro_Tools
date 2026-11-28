@@ -10,8 +10,8 @@ namespace C3DProTools.ProfileTool
 {
     public class ProfileToolCommands
     {
-        /// <summary>Profile Manager: list profiles by surface, delete by surface, create surface profiles on all alignments.</summary>
-        [CommandMethod("C3DPRO", "PROFILEMGR", CommandFlags.Modal)]
+        /// <summary>Profile Manager: edit and batch-manage every profile; each apply is its own undo group.</summary>
+        [CommandMethod("C3DPRO", "PROFILEMGR", CommandFlags.Modal | CommandFlags.NoUndoMarker)]
         public void ProfileManager()
         {
             var doc = AcApp.DocumentManager.MdiActiveDocument;

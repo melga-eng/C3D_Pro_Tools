@@ -33,94 +33,26 @@ namespace C3DProTools.ProfileTool
         public bool SkipExisting = true;
     }
 
-    public static class ProfileOperations
+    public static partial class ProfileOperations
     {
-        /// <summary>Erases the given profiles, one transaction, each failure reported and skipped.</summary>
-        public static OperationReport Delete(Document doc, IEnumerable<ProfileRow> rows)
-        {
-            var report = new OperationReport();
-            using (doc.LockDocument())
-            using (var tr = doc.Database.TransactionManager.StartTransaction())
-            {
-                foreach (var row in rows)
-                {
-                    try
-                    {
-                        if (row.ProfileId.IsNull || row.ProfileId.IsErased) { report.Skipped++; continue; }
-                        var p = (Profile)tr.GetObject(row.ProfileId, OpenMode.ForWrite);
-                        p.Erase();
-                        report.Done++;
-                    }
-                    catch (Exception ex)
-                    {
-                        report.Skipped++;
-                        report.Notes.Add($"{row.Alignment} / {row.Profile}: {ex.Message}");
-                    }
-                }
-                tr.Commit();
-            }
-            return report;
-        }
+        /// <summary>Compatibility entry points; the headless manager owns locking, undo, validation and reporting.</summary>
+        public static OperationReport Delete(Document doc, IEnumerable<ProfileRow> rows) => Legacy(Manage(doc,
+            new ProfileManageSettings { Drawing = doc.Name, Action = ProfileManageAction.Delete, Handles = rows.Select(r => r.Handle).ToList() }));
 
-        /// <summary>
-        /// Creates a surface profile from one surface on every alignment. Alignments the surface does not cover
-        /// get no profile (the empty one Civil 3D makes is erased again).
-        /// </summary>
         public static OperationReport CreateOnAll(Document doc, ScanResult scan, CreateOptions o)
         {
-            var report = new OperationReport();
-            var db = doc.Database;
-            using (doc.LockDocument())
-            using (var tr = db.TransactionManager.StartTransaction())
+            string style, labels, layer;
+            using (var tr = doc.Database.TransactionManager.StartTransaction())
             {
-                ObjectId layerId = o.LayerId.IsNull ? db.Clayer : o.LayerId;
-
-                foreach (ObjectId aid in scan.AlignmentIds)
-                {
-                    if (aid.IsErased || tr.GetObject(aid, OpenMode.ForRead) is not Alignment al) continue;
-
-                    if (o.SkipExisting && scan.Rows.Any(r => r.AlignmentId == aid && r.IsFrom(o.SurfaceName, true)))
-                    {
-                        report.Skipped++;
-                        continue;
-                    }
-
-                    var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (ObjectId pid in al.GetProfileIds())
-                        if (tr.GetObject(pid, OpenMode.ForRead) is Profile ep) taken.Add(ep.Name);
-
-                    string name = UniqueName(MakeName(o.NameTemplate, al.Name, o.SurfaceName), taken);
-                    try
-                    {
-                        ObjectId pid = Profile.CreateFromSurface(name, aid, o.SurfaceId, layerId, o.StyleId, o.LabelSetId);
-                        var p = (Profile)tr.GetObject(pid, OpenMode.ForRead);
-                        if (p.Entities.Count == 0)
-                        {
-                            p.UpgradeOpen();
-                            p.Erase();
-                            report.Skipped++;
-                            report.Notes.Add($"{al.Name}: surface does not cover it, no profile");
-                            continue;
-                        }
-                        report.Done++;
-                    }
-                    catch (Exception ex)
-                    {
-                        report.Skipped++;
-                        report.Notes.Add($"{al.Name}: {ex.Message}");
-                    }
-                }
-                tr.Commit();
+                style = ProfileScanner.StyleName(tr, o.StyleId); labels = ProfileScanner.StyleName(tr, o.LabelSetId);
+                layer = ((LayerTableRecord)tr.GetObject(o.LayerId.IsNull ? doc.Database.Clayer : o.LayerId, OpenMode.ForRead)).Name;
             }
-            return report;
+            return Legacy(Manage(doc, new ProfileManageSettings { Drawing = doc.Name, Action = ProfileManageAction.CreateSurface,
+                Surface = o.SurfaceName, Style = style, LabelSet = labels, Layer = layer, CreatePattern = o.NameTemplate, SkipExisting = o.SkipExisting }));
         }
 
-        private static string MakeName(string template, string alignment, string surface)
-        {
-            string t = string.IsNullOrWhiteSpace(template) ? "{alignment}_{surface}" : template;
-            return t.Replace("{alignment}", alignment, StringComparison.OrdinalIgnoreCase)
-                    .Replace("{surface}", surface, StringComparison.OrdinalIgnoreCase);
-        }
+        private static OperationReport Legacy(ProfileManageResult r) => new() { Done = r.Done,
+            Skipped = r.Items.Count - r.Done, Notes = r.Text().Split(Environment.NewLine).ToList() };
 
         private static string UniqueName(string name, HashSet<string> taken)
         {
