@@ -36,6 +36,7 @@
 		<Compile Include="..\..\C3D_Pro_Tools\Features\Standards\NameMergeRules.cs" Link="Engine\NameMergeRules.cs" />
 		<Compile Include="..\..\C3D_Pro_Tools\SheetGroupNames.cs" Link="Engine\SheetGroupNames.cs" />
 		<Compile Include="..\..\C3D_Pro_Tools\Features\Standards\LayerManagerRules.cs" Link="Engine\LayerManagerRules.cs" />
+		<Compile Include="..\..\C3D_Pro_Tools\Features\Standards\RevisionClouds.cs" Link="Engine\RevisionClouds.cs" />
 		<None Update="ksia-template-layers.txt;test-drawing-layers.txt" CopyToOutputDirectory="PreserveNewest" />
 		<Compile Include="..\..\C3D_Pro_Tools\Features\Standards\StandardRules.cs" Link="Engine\StandardRules.cs" />
 		<Compile Include="..\..\C3D_Pro_Tools\Features\Surfaces\MeshTriangles.cs" Link="Engine\MeshTriangles.cs" />

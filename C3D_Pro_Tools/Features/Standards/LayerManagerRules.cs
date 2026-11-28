@@ -11,8 +11,9 @@ namespace C3DProTools.Features.Standards
         public string Name = "";
         /// <summary>Objects drawn in model, on sheets, and inside the drawing's own blocks (attributes included).</summary>
         public int Model, Sheets, InBlocks;
-        /// <summary>Nothing uses it (AutoCAD's purge would delete it).</summary>
+        /// <summary>AutoCAD's purge allows it and no Civil style/settings layer reference was found.</summary>
         public bool Unused;
+        public string CivilUse;
         public bool IsXref, IsCurrent, IsOff, IsFrozen, IsLocked, Plot = true;
         public int FrozenInViewports;
         public string Color = "", Linetype = "";
@@ -72,6 +73,7 @@ namespace C3DProTools.Features.Standards
         /// </summary>
         public static string CannotDelete(LayerFacts f) =>
             f.IsProtected ? "AutoCAD's own layer" : f.IsCurrent ? "the current layer" : f.IsXref ? "an xref's layer" :
+            f.CivilUse != null ? f.CivilUse :
             !f.Unused ? (f.Objects > 0 ? $"{f.Objects} objects on it (merge it instead)" : "still used (by a style, block or viewport)") : null;
 
         /// <summary>Why the layers cannot be merged into <paramref name="target"/>, or null when they can.</summary>

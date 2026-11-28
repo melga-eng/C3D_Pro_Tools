@@ -10,6 +10,8 @@ using Autodesk.AutoCAD.DatabaseServices;
 
 namespace C3DProTools.Features.Standards
 {
+    internal enum LayerMapScope { All, WholeLayers, ZeroGroups }
+
     /// <summary>One row of the layer names table: a whole non-standard layer, or one kind of object on layer 0 / Defpoints.</summary>
     internal sealed class LayerMapRow
     {
@@ -18,7 +20,7 @@ namespace C3DProTools.Features.Standards
         public string Kind, Space;
         public int Objects;
         public bool FrozenInViewport, UsedInBlocks;
-        public string Target = "", Why = "";
+        public string Target = "", Why = "", CivilUse;
         public bool Tick;
         /// <summary>Remembered key: the layer, or "layer|kind|space" for a group on layer 0 / Defpoints.</summary>
         public string Key => Kind == null ? Layer : $"{Layer}|{Kind}|{Space}";
@@ -90,9 +92,11 @@ namespace C3DProTools.Features.Standards
         }
 
         /// <summary>The table for the drawing: remembered choices ticked, sure suggestions ticked, the rest left for you.</summary>
-        public static List<LayerMapRow> Scan(Transaction tr, Database db, List<string> template, Dictionary<string, string> remembered, bool inBlocks = false)
+        public static List<LayerMapRow> Scan(Transaction tr, Database db, List<string> template, Dictionary<string, string> remembered, bool inBlocks = false, CivilStyleLayers civil = null, LayerMapScope scope = LayerMapScope.All)
         {
+            if (scope != LayerMapScope.ZeroGroups) civil ??= CivilStyleLayers.Read(tr, db);
             var templateSet = new HashSet<string>(template, StringComparer.OrdinalIgnoreCase);
+            LayerSuggest.TemplateIndex meanings = scope == LayerMapScope.ZeroGroups ? null : LayerSuggest.Prepare(template);
             var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
             var layers = lt.Cast<ObjectId>().Select(id => (LayerTableRecord)tr.GetObject(id, OpenMode.ForRead)).ToList();
             var names = layers.Select(l => l.Name).ToList();
@@ -123,12 +127,12 @@ namespace C3DProTools.Features.Standards
                     else if (e is Viewport vp)
                     {
                         try { foreach (ObjectId f in vp.GetFrozenLayers()) frozen.Add(f); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
-                        continue;
+                        if (SheetManager.IsPaperViewport(vp)) continue;
                     }
                     if (btr.IsLayout) count[e.Layer] = count.TryGetValue(e.Layer, out int n) ? n + 1 : 1;
-                    if (IsZero(e.Layer) && !Regex.IsMatch(id.ObjectClass.DxfName, "^AECC_(NETWORK|PRESSURE_NETWORK|NETWORK_PART_CONNECTOR|GRAPH)", RegexOptions.IgnoreCase))
+                    if (scope != LayerMapScope.WholeLayers && IsZero(e.Layer) && !Regex.IsMatch(id.ObjectClass.DxfName, "^AECC_(NETWORK|PRESSURE_NETWORK|NETWORK_PART_CONNECTOR|GRAPH)", RegexOptions.IgnoreCase))
                     {
-                        var k = (e.Layer, id.ObjectClass.DxfName, space);
+                        var k = (e.Layer, KindOf(e, id), space);
                         zero[k] = zero.TryGetValue(k, out int z) ? z + 1 : 1;
                     }
                 }
@@ -137,21 +141,23 @@ namespace C3DProTools.Features.Standards
             var rows = new List<LayerMapRow>();
             foreach (LayerTableRecord l in layers)
             {
+                if (scope == LayerMapScope.ZeroGroups) break;
                 if (l.IsDependent || IsZero(l.Name) || LayerSuggest.IsStandard(l.Name, templateSet)) continue;
                 bool withBlocks = WholeLayerTakesBlocks(l.Name, inBlocks);
                 var row = new LayerMapRow
                 {
                     Layer = l.Name, FrozenInViewport = frozen.Contains(l.ObjectId),
                     Objects = (count.TryGetValue(l.Name, out int n) ? n : 0) + (withBlocks && blockCount.TryGetValue(l.Name, out int b) ? b : 0),
-                    UsedInBlocks = usedInBlocks.Contains(l.Name) && !withBlocks,
+                    UsedInBlocks = usedInBlocks.Contains(l.Name) && !withBlocks, CivilUse = civil.Reason(l.Name),
                 };
                 if (remembered.TryGetValue(row.Key, out string chosen)) { row.Target = chosen; row.Tick = true; row.Why = "your earlier choice"; }
                 else
                 {
-                    LayerSuggest.Suggestion s = LayerSuggest.Suggest(l.Name, templateSet, names);
+                    LayerSuggest.Suggestion s = LayerSuggest.Suggest(l.Name, templateSet, names, meanings);
                     row.Target = s?.Target ?? ""; row.Tick = s != null && s.Sure && !string.IsNullOrEmpty(s.Target); row.Why = s?.Why ?? "";
                 }
                 if (row.FrozenInViewport) { row.Tick = false; row.Why = "frozen in a viewport: left as it is"; }
+                if (row.CivilUse != null) row.Why = row.CivilUse + (row.Why.Length > 0 ? "; " + row.Why : "");
                 rows.Add(row);
             }
             foreach (KeyValuePair<(string layer, string kind, string space), int> g in zero.OrderByDescending(x => x.Value))
@@ -159,6 +165,8 @@ namespace C3DProTools.Features.Standards
                 var row = new LayerMapRow { Layer = g.Key.layer, Kind = g.Key.kind, Space = g.Key.space, Objects = g.Value };
                 row.FrozenInViewport = lt.Has(g.Key.layer) && frozen.Contains(lt[g.Key.layer]);
                 if (remembered.TryGetValue(row.Key, out string chosen)) { row.Target = chosen; row.Tick = true; row.Why = "your earlier choice"; }
+                else if (g.Key.kind == RevisionClouds.Kind && CloudLayer(templateSet) is string cloud && g.Key.space != "blocks")
+                { row.Target = cloud; row.Tick = true; row.Why = "revision clouds: the template's clouds layer"; }
                 else row.Why = "on " + g.Key.layer + ": you choose" + (g.Key.space == "blocks" ? " (inside blocks, 0 takes the layer of each insert: often on purpose)" : "");
                 // Layer 0 / Defpoints frozen in a viewport: its objects stay too (review finding).
                 if (row.FrozenInViewport) { row.Tick = false; row.Why = "frozen in a viewport: left as it is"; }
@@ -182,6 +190,31 @@ namespace C3DProTools.Features.Standards
                         if (tr.GetObject(a, OpenMode.ForRead) is AttributeReference ar) yield return (a, ar);
             }
         }
+        /// <summary>
+        /// The kind a group on layer 0 / Defpoints is listed under: the DXF name, except that a revision cloud (a plain polyline
+        /// to AutoCAD) is its own kind, so it can go to the clouds layer without moving other polylines (2026-11-28).
+        /// </summary>
+        internal static string KindOf(Entity e, ObjectId id)
+        {
+            if (e is Polyline p && p.NumberOfVertices >= 4)
+            {
+                try
+                {
+                    int n = p.NumberOfVertices;
+                    var x = new double[n]; var y = new double[n]; var b = new double[n];
+                    for (int i = 0; i < n; i++) { var pt = p.GetPoint2dAt(i); x[i] = pt.X; y[i] = pt.Y; b[i] = p.GetBulgeAt(i); }
+                    if (RevisionClouds.IsCloud(x, y, b, p.Closed)) return RevisionClouds.Kind;
+                }
+                catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
+            }
+            return id.ObjectClass.DxfName;
+        }
+
+        /// <summary>The template's layer for revision clouds (KSIA: Z-Zz_10_70_20-A-CloudsAndNotationsN2nil), or null.</summary>
+        static string CloudLayer(IEnumerable<string> template) =>
+            template.Where(t => t.IndexOf("CloudsAndNotation", StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(t => t.Length).FirstOrDefault()
+            ?? template.Where(t => t.IndexOf("Cloud", StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(t => t.Length).FirstOrDefault();
+
 
         private static bool IsZero(string layer) => layer == "0" || layer.Equals("Defpoints", StringComparison.OrdinalIgnoreCase);
 
@@ -206,6 +239,9 @@ namespace C3DProTools.Features.Standards
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
                 var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                CivilStyleLayers civil = CivilStyleLayers.Read(tr, db);
+                var template = new HashSet<string>(LayerAudit.TemplateLayers(LayerAudit.TemplatePath()), StringComparer.OrdinalIgnoreCase);
+                var emptied = new List<(ObjectId id, LayerMapRow row, int objects, string to)>();
                 // The entities of model and sheets once, by layer.
                 // With where each one is (model / sheets / blocks), read here: an attribute's owner is its insert, not a space.
                 var byLayer = new Dictionary<string, List<(ObjectId id, string space)>>(StringComparer.OrdinalIgnoreCase);
@@ -266,44 +302,55 @@ namespace C3DProTools.Features.Standards
                         {
                             if (!lt.Has(r.Layer)) throw new InvalidOperationException("the layer is no longer in the drawing");
                             var from = (LayerTableRecord)one.GetObject(lt[r.Layer], OpenMode.ForWrite);
+                            if (from.IsDependent || r.Kind == null && IsZero(r.Layer))
+                                throw new InvalidOperationException("an xref's layer or AutoCAD's own layer cannot be mapped as a whole");
                             bool wasLocked = from.IsLocked;
-                            if (r.Kind == null && !lt.Has(target) && !LayerAudit.TemplateLayers(LayerAudit.TemplatePath()).Contains(target, StringComparer.OrdinalIgnoreCase))
+                            string civilUse = civil.Reason(r.Layer);
+                            bool withBlocks = r.Kind == null ? WholeLayerTakesBlocks(r.Layer, inBlocks) : r.Space == "blocks";
+                            bool hasObjects = byLayer.TryGetValue(r.Layer, out var onLayer) && onLayer.Count > 0 ||
+                                withBlocks && inBlockByLayer.TryGetValue(r.Layer, out var inLayer) && inLayer.Count > 0;
+                            if (r.Kind == null && civilUse != null && !hasObjects)
                             {
+                                one.Commit();
+                                log.AppendLine($"  {r.What}: 0 object(s); old layer kept ({civilUse})");
+                                continue;
+                            }
+                            if (r.Kind == null && !lt.Has(target) && !template.Contains(target))
+                            {
+                                if (civilUse != null) throw new InvalidOperationException(civilUse + "; its layer name is kept");
                                 // Not in the drawing or the template: the layer takes the new name (its objects, blocks and settings go with it).
                                 SymbolUtilityServices.ValidateSymbolName(target, false);
                                 from.Name = target;
+                                one.Commit();
                                 renamed++;
                                 log.AppendLine($"  {r.What}: renamed to {target}");
-                                one.Commit();
                                 continue;
                             }
-                            ObjectId to = lt.Has(target) ? lt[target] : LayerAudit.EnsureTemplateLayer(one, db, target, log);
+                            var rowLog = new StringBuilder();
+                            ObjectId to = lt.Has(target) ? lt[target] : LayerAudit.EnsureTemplateLayer(one, db, target, rowLog);
                             string toName = ((LayerTableRecord)one.GetObject(to, OpenMode.ForRead)).Name;
                             if (wasLocked) from.IsLocked = false;
                             int n = 0;
                             // Model and sheets; inside blocks for a whole layer that takes them, or a group found inside blocks.
-                            bool withBlocks = r.Kind == null ? WholeLayerTakesBlocks(r.Layer, inBlocks) : r.Space == "blocks";
                             var none = new List<(ObjectId, string)>();
                             IEnumerable<(ObjectId id, string space)> ids = (byLayer.TryGetValue(r.Layer, out var a) ? a : none)
                                 .Concat(withBlocks && inBlockByLayer.TryGetValue(r.Layer, out var b) ? b : none);
                             foreach ((ObjectId id, string space) in ids)
                             {
-                                if (r.Kind != null && (!id.ObjectClass.DxfName.Equals(r.Kind, StringComparison.OrdinalIgnoreCase) || space != r.Space)) continue;
-                                ((Entity)one.GetObject(id, OpenMode.ForWrite)).Layer = toName;
+                                if (r.Kind != null && space != r.Space) continue;
+                                var moving = (Entity)one.GetObject(id, OpenMode.ForRead);
+                                if (r.Kind != null && !KindOf(moving, id).Equals(r.Kind, StringComparison.OrdinalIgnoreCase)) continue;
+                                moving.UpgradeOpen();
+                                moving.Layer = toName;
                                 n++;
                             }
                             if (wasLocked) from.IsLocked = true;
-                            moved += n;
-                            string kept = "";
-                            if (r.Kind == null)
-                            {
-                                var still = new ObjectIdCollection { from.ObjectId };
-                                db.Purge(still);
-                                if (still.Count == 1 && db.Clayer != from.ObjectId) { from.Erase(); deleted++; kept = "; old layer deleted"; }
-                                else kept = r.UsedInBlocks && !WholeLayerTakesBlocks(r.Layer, inBlocks) ?"; old layer kept (used inside blocks)" : "; old layer kept (still in use)";
-                            }
-                            log.AppendLine($"  {r.What}: {n} object(s) to {toName}{kept}");
+                            ObjectId sourceId = from.ObjectId;
                             one.Commit();
+                            moved += n;
+                            log.Append(rowLog);
+                            if (r.Kind == null) emptied.Add((sourceId, r, n, toName));
+                            else log.AppendLine($"  {r.What}: {n} object(s) to {toName}");
                         }
                         catch (Exception ex)
                         {
@@ -312,6 +359,39 @@ namespace C3DProTools.Features.Standards
                             log.AppendLine($"  {r.What}: not changed ({ex.Message})");
                         }
                     }
+                }
+                // All moves have succeeded or rolled back per row. Search references once for all emptied sources,
+                // after the moves (checking before them would keep every source that had entities).
+                var candidates = new ObjectIdCollection();
+                foreach (var item in emptied)
+                    if (civil.Reason(item.row.Layer) == null && item.id != db.Clayer) candidates.Add(item.id);
+                db.Purge(candidates);
+                var purgeable = new HashSet<ObjectId>(candidates.Cast<ObjectId>());
+                foreach (var item in emptied)
+                {
+                    string reason = civil.Reason(item.row.Layer) ?? (item.id == db.Clayer ? "the current layer" :
+                        item.row.UsedInBlocks && !WholeLayerTakesBlocks(item.row.Layer, inBlocks) ? "used inside blocks" : "still in use");
+                    bool erased = false;
+                    if (purgeable.Contains(item.id))
+                    {
+                        using (Transaction one = db.TransactionManager.StartTransaction())
+                        {
+                            try
+                            {
+                                ((LayerTableRecord)one.GetObject(item.id, OpenMode.ForWrite)).Erase();
+                                one.Commit();
+                                erased = true;
+                                deleted++;
+                            }
+                            catch (Exception ex)
+                            {
+                                one.Abort();
+                                reason = "deletion failed: " + ex.Message;
+                            }
+                        }
+                    }
+                    log.AppendLine($"  {item.row.What}: {item.objects} object(s) to {item.to}; old layer " +
+                        (erased ? "deleted" : "kept (" + reason + ")"));
                 }
                 tr.Commit();
             }

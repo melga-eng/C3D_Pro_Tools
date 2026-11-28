@@ -40,6 +40,8 @@ namespace C3DProTools.Features.Standards
         private List<LayerMapRow> _zero = new List<LayerMapRow>();
         private List<string> _template = new List<string>();
         private bool _filling;
+        private readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
+        private readonly bool[] _stale = { true, true, true };
 
         private readonly DataGridView _grid = ToolUi.Grid(), _gridZero = ToolUi.Grid();
         private readonly ComboBox _filter = ToolUi.Combo(220);
@@ -64,18 +66,18 @@ namespace C3DProTools.Features.Standards
             MinimumSize = new Size(1000, 560);
             ClientSize = new Size(1380, 780);
 
-            var tabs = new TabControl { Dock = DockStyle.Fill };
-            tabs.TabPages.Add(new TabPage("Layers") { Controls = { BuildLayersPage() }, BackColor = StyleUi.Surface });
-            tabs.TabPages.Add(new TabPage("Objects on 0 / Defpoints") { Controls = { BuildZeroPage() }, BackColor = StyleUi.Surface });
-            tabs.TabPages.Add(new TabPage("Blocks and styles") { Controls = { BuildNamesPage() }, BackColor = StyleUi.Surface });
+            _tabs.TabPages.Add(new TabPage("Layers") { Controls = { BuildLayersPage() }, BackColor = StyleUi.Surface });
+            _tabs.TabPages.Add(new TabPage("Objects on 0 / Defpoints") { Controls = { BuildZeroPage() }, BackColor = StyleUi.Surface });
+            _tabs.TabPages.Add(new TabPage("Blocks and styles") { Controls = { BuildNamesPage() }, BackColor = StyleUi.Surface });
 
             var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(10, 2, 10, 6), BackColor = StyleUi.Panel };
             footer.Controls.Add(_status);
-            Controls.Add(tabs);
+            Controls.Add(_tabs);
             Controls.Add(footer);
             Controls.Add(ToolUi.Header("Layer Manager", "Every layer: what is on it, what uses it, its properties and KSIA name. One UNDO per change.",
                 StyleUi.HeaderButton("Read again", (s, e) => Read())));
             FormClosed += (s, e) => _instance = null;
+            _tabs.SelectedIndexChanged += (s, e) => ReadPage();
         }
 
         // =====================================================================================
@@ -96,8 +98,8 @@ namespace C3DProTools.Features.Standards
             Button state = Menu("State ▾",
                 ("On", () => Set("On", (l, d) => l.IsOff = false)), ("Off", () => Set("Off", (l, d) => l.IsOff = true)),
                 ("Thaw", () => Set("Thawed", (l, d) => l.IsFrozen = false)), ("Freeze", () => Set("Frozen", (l, d) => { if (d.Clayer != l.ObjectId) l.IsFrozen = true; })),
-                ("Unlock", () => Set("Unlocked", (l, d) => l.IsLocked = false)), ("Lock", () => Set("Locked", (l, d) => l.IsLocked = true)),
-                ("Plot", () => Set("Plot", (l, d) => l.IsPlottable = true)), ("No plot", () => Set("No plot", (l, d) => l.IsPlottable = false)));
+                ("Unlock", () => Set("Unlocked", (l, d) => l.IsLocked = false, false)), ("Lock", () => Set("Locked", (l, d) => l.IsLocked = true, false)),
+                ("Plot", () => Set("Plot", (l, d) => l.IsPlottable = true, false)), ("No plot", () => Set("No plot", (l, d) => l.IsPlottable = false, false)));
             Button linetype = StyleUi.Secondary("Linetype ▾");
             linetype.Click += (s, e) => LinetypeMenu(linetype);
 
@@ -560,7 +562,7 @@ namespace C3DProTools.Features.Standards
                     tr.Commit();
                     return log;
                 }
-            });
+            }, merges > 0);
         }
 
         private void SelectBlockInserts()
@@ -606,44 +608,103 @@ namespace C3DProTools.Features.Standards
         private bool Ready()
         {
             Document active = AcCoreApp.DocumentManager.MdiActiveDocument;
-            if (active == null) { MessageBox.Show(this, "Open a drawing first.", Text); return false; }
             if (active != _doc)
             {
-                // Another drawing is active: the list and your selection were the other drawing's, so nothing is changed;
-                // the list is read again for this drawing (review finding).
-                _doc = active;
-                Read();
-                MessageBox.Show(this, "The active drawing changed: the list now shows " + System.IO.Path.GetFileName(_doc.Name) + ". Select the layers again.", Text);
+                if (!BindActive()) return false;
+                ReadPage();
+                MessageBox.Show(this, "The list now shows " + System.IO.Path.GetFileName(_doc.Name) + ". Select the layers again.", Text);
                 return false;
+            }
+            return BindActive();
+        }
+
+        private bool BindActive()
+        {
+            Document active = AcCoreApp.DocumentManager.MdiActiveDocument;
+            // Compare references only: even accessing Name/Database on the old Document can touch disposed native state.
+            bool closed = _doc != null && !AcCoreApp.DocumentManager.Cast<Document>().Any(d => ReferenceEquals(d, _doc));
+            if (active == null)
+            {
+                MessageBox.Show(this, closed ? "This window's drawing was closed. The Layer Manager will close." : "Open a drawing first.", Text);
+                if (closed) Close();
+                return false;
+            }
+            if (active != _doc || closed)
+            {
+                _doc = active;
+                MarkStale();
+                if (closed) MessageBox.Show(this, "This window's drawing was closed. The list will now show " + System.IO.Path.GetFileName(active.Name) + ".", Text);
             }
             return true;
         }
 
+        private void MarkStale()
+        {
+            for (int i = 0; i < _stale.Length; i++) _stale[i] = true;
+            _facts.Clear(); _alike.Clear(); _names.Clear(); _zero.Clear(); _plan.Clear(); _nameTicks.Clear();
+            _filling = true;
+            try { _grid.Rows.Clear(); _gridZero.Rows.Clear(); _gridNames.Rows.Clear(); }
+            finally { _filling = false; }
+        }
+
         private void Read()
         {
-            if (_doc == null) return;
+            if (!BindActive()) return;
+            MarkStale();
+            ReadPage();
+        }
+
+        private void ReadPage()
+        {
+            if (!BindActive()) return;
+            int page = _tabs.SelectedIndex;
+            if (page < 0 || !_stale[page]) return;
             Cursor = Cursors.WaitCursor;
             try
             {
-                LoadUniclass();
-                ReadFilters();
-                _facts = LayerManager.Read(_doc);
-                _alike = LayerManagerRules.LookAlikes(_facts.Where(f => !f.IsXref).Select(f => f.Name));
-                List<LayerMapRow> rows = DrawingStandards.ScanLayers(_doc);
-                _names = rows.Where(r => r.Kind == null).GroupBy(r => r.Layer, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-                _zero = rows.Where(r => r.Kind != null).ToList();
-                _template = LayerAudit.TemplateLayers(LayerAudit.TemplatePath()).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
-                Fill();
-                FillZero();
-                ReadNames();
+                if (page == 2) ReadNames();
+                else
+                {
+                    List<string> template = LayerAudit.TemplateLayers(LayerAudit.TemplatePath());
+                    List<LayerMapRow> rows;
+                    using (_doc.LockDocument())
+                    using (Transaction tr = _doc.Database.TransactionManager.StartOpenCloseTransaction())
+                    {
+                        CivilStyleLayers civil = page == 0 ? CivilStyleLayers.Read(tr, _doc.Database) : null;
+                        if (page == 0) _facts = LayerManager.Read(tr, _doc.Database, civil);
+                        rows = LayerMap.Scan(tr, _doc.Database, template, LayerMap.Remembered(), _inBlocks.Checked, civil,
+                            page == 0 ? LayerMapScope.WholeLayers : LayerMapScope.ZeroGroups);
+                        tr.Commit();
+                    }
+                    if (page == 0)
+                    {
+                        LoadUniclass();
+                        ReadFilters();
+                        _alike = LayerManagerRules.LookAlikes(_facts.Where(f => !f.IsXref).Select(f => f.Name));
+                        _names = rows.Where(r => r.Kind == null).GroupBy(r => r.Layer, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                        _template = template.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                        Fill();
+                    }
+                    else
+                    {
+                        _zero = rows.Where(r => r.Kind != null).ToList();
+                        FillZero();
+                    }
+                }
+                _stale[page] = false;
             }
-            catch (Exception ex) { C3DProLogger.Error("Layer Manager: reading failed", ex); _status.Text = "Reading failed: " + ex.Message; }
+            catch (Exception ex)
+            {
+                MarkStale();
+                C3DProLogger.Error("Layer Manager: reading failed", ex);
+                _status.Text = "Reading failed: " + ex.Message;
+            }
             finally { Cursor = Cursors.Default; }
         }
 
         private LayerMapRow RowFor(LayerFacts f)
         {
-            if (!_names.TryGetValue(f.Name, out LayerMapRow r)) _names[f.Name] = r = new LayerMapRow { Layer = f.Name, Objects = f.Objects, FrozenInViewport = f.FrozenInViewports > 0 };
+            if (!_names.TryGetValue(f.Name, out LayerMapRow r)) _names[f.Name] = r = new LayerMapRow { Layer = f.Name, Objects = f.Objects, FrozenInViewport = f.FrozenInViewports > 0, CivilUse = f.CivilUse, Why = f.CivilUse ?? "" };
             return r;
         }
 
@@ -685,10 +746,11 @@ namespace C3DProTools.Features.Standards
                 string state = string.Join(" ", new[] { f.IsCurrent ? "current" : null, f.IsOff ? "off" : "on", f.IsFrozen ? "frozen" : null, f.IsLocked ? "locked" : null,
                                                         f.Plot ? null : "no plot", f.FrozenInViewports > 0 ? $"vp-frozen ×{f.FrozenInViewports}" : null }.Where(x => x != null));
                 string code = parts.IsKsia ? parts.Code + (_uniclass != null && _uniclass.TryGetValue(parts.Code, out string title) ? "  " + title : "") : "";
-                int i = _grid.Rows.Add(r?.Tick ?? false, f.Name, parts.Role, code, parts.Presentation, f.Model, f.Sheets, f.InBlocks, f.IsXref ? "xref" : f.Unused ? "unused" : "yes", state, f.Color, f.Linetype,
+                int i = _grid.Rows.Add(r?.Tick ?? false, f.Name, parts.Role, code, parts.Presentation, f.Model, f.Sheets, f.InBlocks, f.IsXref ? "xref" : f.CivilUse ?? (f.Unused ? "unused" : "yes"), state, f.Color, f.Linetype,
                     f.LineWeight < 0 ? "default" : (f.LineWeight / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), r?.Target ?? "", string.Join("; ", issues));
                 DataGridViewRow row = _grid.Rows[i];
                 row.Tag = f;
+                row.Cells["used"].ToolTipText = f.CivilUse ?? "";
                 if (f.IsXref || f.IsProtected || (r?.FrozenInViewport ?? f.FrozenInViewports > 0)) { row.Cells["tick"].ReadOnly = true; row.Cells["target"].ReadOnly = true; }
                 if (f.IsXref || f.Unused) row.DefaultCellStyle.ForeColor = StyleUi.Muted;
                 if (issues.Count > 0) row.Cells["issues"].Style.ForeColor = Color.Firebrick;
@@ -728,25 +790,30 @@ namespace C3DProTools.Features.Standards
         // Actions: each one UNDO, then read again
         // =====================================================================================
 
-        private void Run(string what, Func<string> work)
+        private void Run(string what, Func<string> work, bool redraw = false)
         {
             if (!Ready()) return;
             string report;
             Cursor = Cursors.WaitCursor;
-            try { report = work(); }
+            bool changed = false;
+            try { report = work(); changed = true; }
             catch (Exception ex) { C3DProLogger.Error("Layer Manager: " + what, ex); report = $"{what} stopped and nothing was changed: {ex.Message}"; }
             finally { Cursor = Cursors.Default; }
-            try { ViewHelper.Regen(_doc); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
+            if (changed && redraw)
+            {
+                try { using (_doc.LockDocument()) _doc.Editor.Regen(); }
+                catch (Exception ex) { C3DProLogger.Warn("Layer Manager: redraw failed after the change committed", ex); report += "\nThe change committed; redraw failed: " + ex.Message; }
+            }
             Read();
             string summary = RunReport.Write(report ?? "", "C3DPROLAYERMGR", what);
             _status.Text = summary.Split('\n')[0];
             if ((report ?? "").Count(c => c == '\n') > 1) MessageBox.Show(this, summary, Text);
         }
 
-        private void Set(string what, Action<LayerTableRecord, Database> set)
+        private void Set(string what, Action<LayerTableRecord, Database> set, bool redraw = true)
         {
             List<LayerFacts> chosen = Chosen();
-            if (chosen.Count > 0) Run(what, () => LayerManager.SetProperty(_doc, chosen.Select(f => f.Name).ToList(), what, set));
+            if (chosen.Count > 0) Run(what, () => LayerManager.SetProperty(_doc, chosen.Select(f => f.Name).ToList(), what, set), redraw);
         }
 
         private void FixWeights()
@@ -754,7 +821,7 @@ namespace C3DProTools.Features.Standards
             List<LayerFacts> chosen = Selected().Where(f => !f.IsXref).ToList();
             if (chosen.Count == 0) chosen = _facts.Where(f => !f.IsXref && !StandardRules.LineWeightAllowed(f.LineWeight)).ToList();
             if (chosen.Count == 0) { _status.Text = "Every line weight is an allowed width."; return; }
-            Run("Line weights", () => LayerManager.FixWeights(_doc, chosen.Select(f => f.Name).ToList()));
+            Run("Line weights", () => LayerManager.FixWeights(_doc, chosen.Select(f => f.Name).ToList()), true);
         }
 
         private void PickColour()
@@ -764,7 +831,7 @@ namespace C3DProTools.Features.Standards
             var dlg = new Autodesk.AutoCAD.Windows.ColorDialog { IncludeByBlockByLayer = false };
             if (dlg.ShowDialog() != DialogResult.OK) return;
             Autodesk.AutoCAD.Colors.Color c = dlg.Color;
-            Run("Colour", () => LayerManager.SetProperty(_doc, chosen.Select(f => f.Name).ToList(), "Colour", (l, d) => l.Color = c));
+            Run("Colour", () => LayerManager.SetProperty(_doc, chosen.Select(f => f.Name).ToList(), "Colour", (l, d) => l.Color = c), true);
         }
 
         private void LinetypeMenu(Button at)
@@ -829,7 +896,7 @@ namespace C3DProTools.Features.Standards
             List<LayerFacts> sources = chosen.Where(x => !x.Name.Equals(target, StringComparison.OrdinalIgnoreCase)).ToList();
             string why = LayerManagerRules.CannotMerge(sources, target);
             if (why != null) { MessageBox.Show(this, "Not merged: " + why + ".", Text); return; }
-            Run("Merge", () => LayerManager.Merge(_doc, _facts, sources.Select(x => x.Name).ToList(), target));
+            Run("Merge", () => LayerManager.Merge(_doc, _facts, sources.Select(x => x.Name).ToList(), target), true);
         }
 
         private void RenameSelected()
@@ -848,7 +915,7 @@ namespace C3DProTools.Features.Standards
             if (chosen.Count == 0) { MessageBox.Show(this, "Tick the layers to apply and choose the layer each goes to.", Text); return; }
             if (MessageBox.Show(this, $"Apply {chosen.Count} KSIA name(s)? Missing layers are renamed, existing ones merged. UNDO reverses it.",
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            Run("Layers", () => { string r = LayerMap.Apply(_doc, chosen, _inBlocks.Checked); LayerMap.Remember(chosen); return r; });
+            Run("Layers", () => { string r = LayerMap.Apply(_doc, chosen, _inBlocks.Checked); LayerMap.Remember(chosen); return r; }, true);
         }
     }
 }
