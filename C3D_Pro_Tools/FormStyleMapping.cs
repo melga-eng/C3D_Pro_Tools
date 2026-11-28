@@ -16,15 +16,21 @@ namespace C3DProTools
     {
         private const string NoTarget = "(leave as is)";
         private readonly DataGridView _grid = new DataGridView();
-        private readonly List<StyleItem> _sources;
+        private readonly List<StyleMappingRow> _sources;
+        private readonly bool _saveOnly;
         private readonly List<StyleItem> _template;
         private readonly Label _summary = new Label { AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 9, 3, 3) };
 
         public List<StyleMapEntry> Result { get; } = new List<StyleMapEntry>();
         public string MappingPath { get; private set; }
+        public string SavedMappingPath { get; private set; }
 
         public FormStyleMapping(List<StyleItem> sources, List<StyleItem> template, string mappingPath)
+            : this(sources.Select(StyleBatchMapping.Row).ToList(), template, mappingPath, false) { }
+
+        public FormStyleMapping(List<StyleMappingRow> sources, List<StyleItem> template, string mappingPath, bool saveOnly)
         {
+            _saveOnly = saveOnly;
             _sources = sources;
             _template = template;
             MappingPath = mappingPath ?? "";
@@ -60,7 +66,7 @@ namespace C3DProTools
             Panel gridHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 0, 12, 0) };
             gridHost.Controls.Add(_grid);
 
-            Button apply = StyleUi.Primary("Apply mapping", (s, e) => Apply());
+            Button apply = StyleUi.Primary(saveOnly ? "Save mapping..." : "Apply mapping", (s, e) => { if (saveOnly) { if (SaveMapping()) DialogResult = DialogResult.OK; } else Apply(); });
             Button cancel = StyleUi.Secondary("Cancel");
             cancel.DialogResult = DialogResult.Cancel;
             FlowLayoutPanel buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = System.Windows.Forms.FlowDirection.RightToLeft, Padding = new Padding(12, 8, 12, 10) };
@@ -95,17 +101,17 @@ namespace C3DProTools
 
             g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Drawing style", ReadOnly = true, FillWeight = 30 });
             g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Category", ReadOnly = true, FillWeight = 30, DefaultCellStyle = new DataGridViewCellStyle { ForeColor = StyleUi.Muted } });
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Uses", ReadOnly = true, FillWeight = 8 });
+            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = _saveOnly ? "Drawings" : "Uses", ReadOnly = true, FillWeight = 8 });
             g.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Becomes (template style)", FillWeight = 32, FlatStyle = FlatStyle.Flat, DisplayStyle = DataGridViewComboBoxDisplayStyle.ComboBox });
 
             Dictionary<string, List<string>> byCollection = _template.Where(t => !t.IsChild).GroupBy(t => t.CollectionKey)
                 .ToDictionary(gr => gr.Key, gr => gr.Select(t => t.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList());
-            foreach (StyleItem s in _sources)
+            foreach (StyleMappingRow s in _sources)
             {
-                int row = g.Rows.Add(s.Name, s.FullCategory, s.Uses.ToString());
+                int row = g.Rows.Add(s.Name, s.Category, s.Count.ToString());
                 DataGridViewComboBoxCell cell = (DataGridViewComboBoxCell)g.Rows[row].Cells[3];
                 cell.Items.Add(NoTarget);
-                if (byCollection.TryGetValue(s.CollectionKey, out List<string> names)) foreach (string n in names) cell.Items.Add(n);
+                if (byCollection.TryGetValue(s.Collection, out List<string> names)) foreach (string n in names) cell.Items.Add(n);
                 cell.Value = NoTarget;
                 g.Rows[row].Tag = s;
             }
@@ -120,7 +126,7 @@ namespace C3DProTools
             foreach (DataGridViewRow r in _grid.Rows)
             {
                 if (!overwrite && (r.Cells[3].Value as string) != NoTarget) continue;
-                StyleItem match = StyleOperations.SuggestTarget((StyleItem)r.Tag, _template);
+                StyleItem match = StyleOperations.SuggestTarget(new StyleItem { Name = ((StyleMappingRow)r.Tag).Name, CollectionKey = ((StyleMappingRow)r.Tag).Collection }, _template);
                 if (match != null) r.Cells[3].Value = match.Name;
             }
             UpdateSummary();
@@ -130,8 +136,8 @@ namespace C3DProTools
         {
             foreach (DataGridViewRow r in _grid.Rows)
             {
-                StyleItem s = (StyleItem)r.Tag;
-                StyleMapEntry e = entries.FirstOrDefault(x => x.Collection == s.CollectionKey && string.Equals(x.From, s.Name, StringComparison.OrdinalIgnoreCase));
+                StyleMappingRow s = (StyleMappingRow)r.Tag;
+                StyleMapEntry e = entries.FirstOrDefault(x => x.Collection == s.Collection && string.Equals(x.From, s.Name, StringComparison.OrdinalIgnoreCase));
                 DataGridViewComboBoxCell cell = (DataGridViewComboBoxCell)r.Cells[3];
                 if (e != null && cell.Items.Cast<string>().Any(n => string.Equals(n, e.To, StringComparison.OrdinalIgnoreCase)))
                     cell.Value = cell.Items.Cast<string>().First(n => string.Equals(n, e.To, StringComparison.OrdinalIgnoreCase));
@@ -146,8 +152,8 @@ namespace C3DProTools
             {
                 string to = r.Cells[3].Value as string;
                 if (string.IsNullOrEmpty(to) || to == NoTarget) continue;
-                StyleItem s = (StyleItem)r.Tag;
-                list.Add(new StyleMapEntry { Collection = s.CollectionKey, From = s.Name, To = to });
+                StyleMappingRow s = (StyleMappingRow)r.Tag;
+                list.Add(new StyleMapEntry { Collection = s.Collection, From = s.Name, To = to });
             }
             return list;
         }
@@ -169,22 +175,22 @@ namespace C3DProTools
             }
         }
 
-        private void SaveMapping()
+        private bool SaveMapping()
         {
             _grid.EndEdit();
             using (SaveFileDialog sfd = new SaveFileDialog { Filter = "Style mapping (*.json)|*.json", Title = "Save style mapping", FileName = Path.GetFileName(MappingPath.Length > 0 ? MappingPath : "StyleMapping.json") })
             {
-                if (sfd.ShowDialog(this) != DialogResult.OK) return;
+                if (sfd.ShowDialog(this) != DialogResult.OK) return false;
                 // Keep lines from other drawings that this one does not have, so one file can grow into the company map.
                 List<StyleMapEntry> merged = File.Exists(sfd.FileName) ? SafeLoad(sfd.FileName) : new List<StyleMapEntry>();
                 foreach (DataGridViewRow row in _grid.Rows)
                 {
-                    StyleItem source = (StyleItem)row.Tag;
-                    merged.RemoveAll(x => x.Collection == source.CollectionKey && string.Equals(x.From, source.Name, StringComparison.OrdinalIgnoreCase));
+                    StyleMappingRow source = (StyleMappingRow)row.Tag;
+                    merged.RemoveAll(x => x.Collection == source.Collection && string.Equals(x.From, source.Name, StringComparison.OrdinalIgnoreCase));
                 }
                 merged.AddRange(CurrentEntries());
-                try { StyleOperations.SaveMapping(sfd.FileName, merged); MappingPath = sfd.FileName; }
-                catch (IOException ex) { MessageBox.Show(this, ex.Message, "Save mapping", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                try { StyleOperations.SaveMapping(sfd.FileName, merged); MappingPath = SavedMappingPath = sfd.FileName; return true; }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { MessageBox.Show(this, ex.Message, "Save mapping", MessageBoxButtons.OK, MessageBoxIcon.Error); return false; }
             }
         }
 

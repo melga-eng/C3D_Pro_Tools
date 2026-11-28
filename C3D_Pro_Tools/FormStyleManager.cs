@@ -1,4 +1,4 @@
-﻿using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
@@ -91,11 +91,7 @@ namespace C3DProTools
         private readonly ComboBox _cbPurgeScope = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         private readonly CheckBox _chkRepeat = new CheckBox { Text = "Repeat until nothing more frees up", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
         private readonly ComboBox _cbMergeTarget = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-        private readonly TextBox _txtFind = StyleUi.Box(), _txtReplace = StyleUi.Box(), _txtAddPrefix = StyleUi.Box("e.g. ABC-"), _txtRemovePrefix = StyleUi.Box();
-        private readonly TextBox _txtAddSuffix = StyleUi.Box(), _txtRemoveSuffix = StyleUi.Box();
-        private readonly CheckBox _chkCase = new CheckBox { Text = "Match case", AutoSize = true }, _chkRegex = new CheckBox { Text = "Regular expression", AutoSize = true };
-        private readonly ComboBox _cbCase = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(3, 4, 3, 4) };
-        private readonly RadioButton _rbName = new RadioButton { Text = "Names", AutoSize = true, Checked = true }, _rbDescription = new RadioButton { Text = "Descriptions", AutoSize = true };
+        private readonly RenameRuleEditor _renameFields = new RenameRuleEditor();
         private readonly Label _lblRenameSummary = new Label { AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 6, 3, 6) };
         private readonly TextBox _txtTemplate = StyleUi.Box("Company template (.dwt or .dwg)");
         private readonly Label _lblTemplate = new Label { AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 6, 3, 3) };
@@ -406,51 +402,16 @@ namespace C3DProTools
 
         private Control BuildRenameTab()
         {
-            _cbCase.Items.AddRange(new object[] { "Keep as is", "UPPER CASE", "lower case", "Title Case" });
-            TableLayoutPanel rule = new TableLayoutPanel { ColumnCount = 6, AutoSize = true };
-            rule.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            rule.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-            rule.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            rule.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-            rule.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            rule.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-            FlowLayoutPanel options = StyleUi.Row(_chkCase, _chkRegex);
-            FlowLayoutPanel target = StyleUi.Row(_rbName, _rbDescription);
-            AddRuleRow(rule, 0, "Find", _txtFind, "Replace with", _txtReplace, "Options", options);
-            AddRuleRow(rule, 1, "Add prefix", _txtAddPrefix, "Remove prefix", _txtRemovePrefix, "Case", _cbCase);
-            AddRuleRow(rule, 2, "Add suffix", _txtAddSuffix, "Remove suffix", _txtRemoveSuffix, "Change", target);
+            _renameFields.SetRule(_rule);
+            _renameFields.RuleChanged += (s, e) => RuleChanged();
 
-            _txtFind.Text = _rule.Find; _txtReplace.Text = _rule.Replace;
-            _txtAddPrefix.Text = _rule.AddPrefix; _txtRemovePrefix.Text = _rule.RemovePrefix;
-            _txtAddSuffix.Text = _rule.AddSuffix; _txtRemoveSuffix.Text = _rule.RemoveSuffix;
-            _chkCase.Checked = _rule.MatchCase; _chkRegex.Checked = _rule.UseRegex;
-            _cbCase.SelectedIndex = Math.Max(0, Math.Min(3, _rule.CaseMode));
-            _rbDescription.Checked = _rule.TargetDescription;
-            foreach (TextBox t in new[] { _txtFind, _txtReplace, _txtAddPrefix, _txtRemovePrefix, _txtAddSuffix, _txtRemoveSuffix }) t.TextChanged += (s, e) => RuleChanged();
-            _chkCase.CheckedChanged += (s, e) => RuleChanged();
-            _chkRegex.CheckedChanged += (s, e) => RuleChanged();
-            _cbCase.SelectedIndexChanged += (s, e) => RuleChanged();
-            _rbName.CheckedChanged += (s, e) => RuleChanged();
-
-            _cardRename = new StyleCard("Rename rule", "Applies to ticked styles. Steps run in order: find/replace, remove prefix/suffix, add prefix/suffix (skipped when already there), change case.", rule);
+            _cardRename = new StyleCard("Rename rule", "Applies to ticked styles. Steps run in order: find/replace, remove prefix/suffix, add prefix/suffix (skipped when already there), change case.", _renameFields);
             StyleCard apply = new StyleCard("Preview and apply", "The new names appear in the \"New name\" column for ticked styles while this tab is open.");
             apply.Body.Controls.Add(_lblRenameSummary);
             apply.Body.Controls.Add(StyleUi.Row(
                 StyleUi.Primary("Apply to ticked…", (s, e) => ApplyRename()),
                 StyleUi.Secondary("Clear rule", (s, e) => ClearRule())));
             return Columns((_cardRename, 68), (apply, 32));
-        }
-
-        private static void AddRuleRow(TableLayoutPanel t, int row, string l1, Control c1, string l2, Control c2, string l3, Control c3)
-        {
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.Controls.Add(StyleUi.Caption(l1), 0, row);
-            t.Controls.Add(c1, 1, row);
-            t.Controls.Add(StyleUi.Caption(l2), 2, row);
-            t.Controls.Add(c2, 3, row);
-            t.Controls.Add(StyleUi.Caption(l3), 4, row);
-            c3.Dock = DockStyle.Fill;
-            t.Controls.Add(c3, 5, row);
         }
 
         private Control BuildStandardsTab()
@@ -1249,13 +1210,7 @@ namespace C3DProTools
 
         private void RuleChanged()
         {
-            _rule = new RenameRule
-            {
-                TargetDescription = _rbDescription.Checked,
-                Find = _txtFind.Text, Replace = _txtReplace.Text, MatchCase = _chkCase.Checked, UseRegex = _chkRegex.Checked,
-                AddPrefix = _txtAddPrefix.Text, RemovePrefix = _txtRemovePrefix.Text, AddSuffix = _txtAddSuffix.Text, RemoveSuffix = _txtRemoveSuffix.Text,
-                CaseMode = Math.Max(0, _cbCase.SelectedIndex)
-            };
+            _rule = _renameFields.ReadRule();
             UpdateRenamePreview();
         }
 
@@ -1291,10 +1246,7 @@ namespace C3DProTools
 
         private void ClearRule()
         {
-            foreach (TextBox t in new[] { _txtFind, _txtReplace, _txtAddPrefix, _txtRemovePrefix, _txtAddSuffix, _txtRemoveSuffix }) t.Clear();
-            _cbCase.SelectedIndex = 0;
-            _chkCase.Checked = _chkRegex.Checked = false;
-            RuleChanged();
+            _renameFields.SetRule(new RenameRule { TargetDescription = _rule.TargetDescription });
         }
 
         // ---------------- Standards ----------------

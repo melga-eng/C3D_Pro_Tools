@@ -13,7 +13,9 @@ namespace C3DProTools
     internal sealed class FormStyleBatch : Form
     {
         private readonly StyleManagerSettings _settings;
-        private readonly RenameRule _rule;
+        private readonly RenameRuleEditor _renameFields = new RenameRuleEditor();
+        private readonly TextBox _sample = StyleUi.Box("Example style name or description");
+        private readonly Label _example = new Label { AutoSize = true, ForeColor = StyleUi.Muted };
         private readonly TextBox _txtFolder = StyleUi.Box("Folder with drawings");
         private readonly CheckBox _chkSub = new CheckBox { Text = "Include subfolders", AutoSize = true, Margin = new Padding(3, 8, 3, 3) };
         private readonly ListView _files = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, BorderStyle = BorderStyle.None };
@@ -21,7 +23,7 @@ namespace C3DProTools
         private readonly CheckBox _chkUpdate = Step("Update matching styles from the template (overwrite definitions)");
         private readonly CheckBox _chkMapping = Step("Apply the mapping file (merge non-standard styles)");
         private readonly CheckBox _chkDuplicates = Step("Merge duplicates (\"Name (1)\", \"Copy of Name\"...) into the original");
-        private readonly CheckBox _chkRename = Step("Apply the current rename rule to all styles");
+        private readonly CheckBox _chkRename = Step("Rename styles with the rule below");
         private readonly CheckBox _chkPurge = Step("Purge unused styles (repeat until nothing more frees up)");
         private readonly TextBox _txtTemplate = StyleUi.Box("Template (.dwt/.dwg)");
         private readonly TextBox _txtMapping = StyleUi.Box("Mapping file (.json)");
@@ -38,13 +40,14 @@ namespace C3DProTools
         public FormStyleBatch(StyleManagerSettings settings, RenameRule rule, string templatePath)
         {
             _settings = settings;
-            _rule = rule;
+            // Saved Batch fields take precedence when this window is reopened.
+            RenameRule initialRule = settings.Batch?.Options?.Rule ?? rule ?? new RenameRule();
             Text = "Style Manager - Batch processor";
             Font = StyleUi.Base;
             BackColor = StyleUi.Surface;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(1180, 680);
-            MinimumSize = new Size(900, 520);
+            ClientSize = new Size(1280, 820);
+            MinimumSize = new Size(1100, 640);
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
 
@@ -83,17 +86,26 @@ namespace C3DProTools
             paths.Controls.Add(StyleUi.Secondary("Browse…", (s, e) => BrowseFile(_txtTemplate, "Drawings and templates (*.dwt;*.dwg)|*.dwt;*.dwg")), 2, 0);
             paths.Controls.Add(StyleUi.Caption("Mapping"), 0, 1);
             paths.Controls.Add(_txtMapping, 1, 1);
-            paths.Controls.Add(StyleUi.Secondary("Browse…", (s, e) => BrowseFile(_txtMapping, "Style mapping (*.json)|*.json")), 2, 1);
-            FlowLayoutPanel steps = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = System.Windows.Forms.FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-            steps.Controls.AddRange(new Control[] { _chkImport, _chkUpdate, _chkMapping, _chkDuplicates, _chkRename, _chkPurge });
-            steps.Controls.Add(new Label
-            {
-                AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 8, 3, 3),
-                Text = rule.IsEmpty ? "Rename rule: none set on the Rename tab." : "Rename rule: " + Describe(rule)
-            });
-            Panel stepsBody = new Panel();
+            paths.Controls.Add(StyleUi.Row(
+                StyleUi.Secondary("Browse...", (s, e) => BrowseFile(_txtMapping, "Style mapping (*.json)|*.json")),
+                StyleUi.Secondary("Make mapping...", (s, e) => MakeMapping())), 2, 1);
+            var hint = new Label { AutoSize = true, ForeColor = StyleUi.Muted,
+                Text = "A mapping turns each non-standard style into the standard style you pick; the batch merges them in every drawing." };
+            paths.Controls.Add(hint, 0, 2);
+            paths.SetColumnSpan(hint, 3);
+            paths.Resize += (s, e) => hint.MaximumSize = new Size(Math.Max(200, paths.ClientSize.Width - 12), 0);
+            var steps = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
+            steps.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            steps.Controls.Add(paths);
+            foreach (Control step in new Control[] { _chkImport, _chkUpdate, _chkMapping, _chkDuplicates, _chkRename }) steps.Controls.Add(step);
+            steps.Controls.Add(_renameFields);
+            steps.Controls.Add(StyleUi.Caption("Try the rule on this text (example only):"));
+            _sample.Text = "ICT-Pipe Style";
+            steps.Controls.Add(_sample);
+            steps.Controls.Add(_example);
+            steps.Controls.Add(_chkPurge);
+            Panel stepsBody = new Panel { AutoScroll = true };
             stepsBody.Controls.Add(steps);
-            stepsBody.Controls.Add(paths);
             StyleCard stepCard = new StyleCard("Steps", "They run in this order on each drawing.", stepsBody);
 
             // Output card
@@ -109,14 +121,14 @@ namespace C3DProTools
             StyleCard outCard = new StyleCard("Output", "", output);
 
             TableLayoutPanel right = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
-            right.RowStyles.Add(new RowStyle(SizeType.Percent, 70));
-            right.RowStyles.Add(new RowStyle(SizeType.Percent, 30));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 80));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 20));
             right.Controls.Add(stepCard, 0, 0);
             right.Controls.Add(outCard, 0, 1);
 
             _body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(6) };
-            _body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-            _body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+            _body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
+            _body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
             _body.Controls.Add(drawings, 0, 0);
             _body.Controls.Add(right, 1, 0);
 
@@ -138,8 +150,7 @@ namespace C3DProTools
             _chkUpdate.Checked = settings.BatchOverwriteFromTemplate;
             _chkMapping.Checked = settings.BatchApplyMapping;
             _chkDuplicates.Checked = settings.BatchMergeDuplicates;
-            _chkRename.Checked = settings.BatchRename && !rule.IsEmpty;
-            _chkRename.Enabled = !rule.IsEmpty;
+
             _chkPurge.Checked = settings.BatchDeleteUnused;
             _txtTemplate.Text = string.IsNullOrEmpty(templatePath) ? settings.TemplatePath ?? "" : templatePath;
             _txtMapping.Text = settings.MappingPath ?? "";
@@ -156,7 +167,7 @@ namespace C3DProTools
                 _chkUpdate.Checked = o.OverwriteFromTemplate;
                 _chkMapping.Checked = o.ApplyMapping;
                 _chkDuplicates.Checked = o.MergeDuplicates;
-                _chkRename.Checked = o.Rename && !rule.IsEmpty;
+
                 _chkPurge.Checked = o.DeleteUnused;
                 _txtTemplate.Text = o.TemplatePath;
                 _txtMapping.Text = o.MappingPath;
@@ -166,20 +177,80 @@ namespace C3DProTools
                 foreach (string f in saved.Files ?? new List<string>()) AddFile(f);
             }
             else if (Directory.Exists(_txtFolder.Text)) FindFiles();
+            _renameFields.SetRule(initialRule);
+            _renameFields.RuleChanged += (s, e) => UpdateRule();
+            _sample.TextChanged += (s, e) => UpdateExample();
+            UpdateRule();
         }
 
         private static CheckBox Step(string text) => new CheckBox { Text = text, AutoSize = true, Margin = new Padding(3, 5, 3, 3) };
 
-        private static string Describe(RenameRule r)
+        private void UpdateRule()
         {
-            List<string> parts = new List<string>();
-            if (!string.IsNullOrEmpty(r.Find)) parts.Add($"replace \"{r.Find}\" with \"{r.Replace}\"");
-            if (!string.IsNullOrEmpty(r.RemovePrefix)) parts.Add($"remove prefix \"{r.RemovePrefix}\"");
-            if (!string.IsNullOrEmpty(r.RemoveSuffix)) parts.Add($"remove suffix \"{r.RemoveSuffix}\"");
-            if (!string.IsNullOrEmpty(r.AddPrefix)) parts.Add($"add prefix \"{r.AddPrefix}\"");
-            if (!string.IsNullOrEmpty(r.AddSuffix)) parts.Add($"add suffix \"{r.AddSuffix}\"");
-            if (r.CaseMode > 0) parts.Add(new[] { "", "upper case", "lower case", "title case" }[r.CaseMode]);
-            return (r.TargetDescription ? "descriptions: " : "names: ") + string.Join(", ", parts);
+            bool hasRule = !_renameFields.ReadRule().IsEmpty;
+            _chkRename.Enabled = hasRule;
+            _chkRename.Checked = hasRule;
+            UpdateExample();
+        }
+
+        private void UpdateExample()
+        {
+            string changed = _renameFields.ReadRule().Apply(_sample.Text, out string error);
+            _example.Text = error ?? (_sample.Text + " -> " + changed);
+            _example.ForeColor = error == null ? StyleUi.Muted : StyleUi.Danger;
+            _example.MaximumSize = new Size(Math.Max(200, _renameFields.Width - 12), 0);
+        }
+
+        private async void MakeMapping()
+        {
+            if (!File.Exists(_txtTemplate.Text.Trim())) { _status.Text = "Choose the template first"; return; }
+            var rows = _files.CheckedItems.Cast<ListViewItem>().ToList();
+            if (rows.Count == 0) { _status.Text = "Tick the drawings first."; return; }
+            foreach (var row in rows)
+                for (int c = 2; c < row.SubItems.Count; c++) row.SubItems[c].Text = "";
+            _running = true;
+            _stop = false;
+            _body.Enabled = _btnRun.Enabled = _btnExport.Enabled = false;
+            _progress.Maximum = rows.Count;
+            _progress.Value = 0;
+            _status.Text = "Reading template styles...";
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(1); // paint before reading; all Autodesk calls stay on the host thread
+                var collected = new BatchMappingCollection();
+                foreach (var file in StyleBatchMapping.Read(_txtTemplate.Text.Trim(), rows.Select(r => (string)r.Tag), collected, () => _stop))
+                {
+                    var row = rows.First(r => string.Equals((string)r.Tag, file.File, StringComparison.OrdinalIgnoreCase));
+                    row.SubItems[2].Text = file.Status;
+                    row.SubItems[7].Text = file.Note;
+                    _progress.Value++;
+                    _status.Text = $"Read {_progress.Value}/{rows.Count}: {Path.GetFileName(file.File)}";
+                    _files.Refresh(); _progress.Refresh(); _status.Refresh();
+                    await System.Threading.Tasks.Task.Delay(1);
+                }
+                if (_stop) { _status.Text = "Mapping collection stopped."; return; }
+                int skipped = collected.Files.Count(f => f.Status == "Skipped");
+                _status.Text = $"{collected.Sources.Count} non-standard styles; {skipped} drawings skipped (see Note).";
+                if (collected.Sources.Count == 0) return;
+                // Detached names only: the collector has already closed every database.
+                var template = collected.Template.Select(t => new StyleItem { Name = t.Name, CollectionKey = t.Collection }).ToList();
+                using (var mapping = new FormStyleMapping(collected.Sources, template, _txtMapping.Text.Trim(), true))
+                {
+                    mapping.ShowDialog(this);
+                    if (!string.IsNullOrEmpty(mapping.SavedMappingPath))
+                    {
+                        _txtMapping.Text = mapping.SavedMappingPath;
+                        _chkMapping.Checked = true;
+                        SaveChoices();
+                    }
+                }
+            }
+            catch (Exception ex) { _status.Text = "Could not make mapping: " + ex.Message; }
+            finally
+            {
+                _running = false;
+                _body.Enabled = _btnRun.Enabled = _btnExport.Enabled = true;
+            }
         }
 
         private void FindFiles()
@@ -233,7 +304,7 @@ namespace C3DProTools
             {
                 ImportMissing = _chkImport.Checked, OverwriteFromTemplate = _chkUpdate.Checked, ApplyMapping = _chkMapping.Checked,
                 MergeDuplicates = _chkDuplicates.Checked, Rename = _chkRename.Checked, DeleteUnused = _chkPurge.Checked,
-                TemplatePath = _txtTemplate.Text.Trim(), MappingPath = _txtMapping.Text.Trim(), Rule = _rule.Clone(),
+                TemplatePath = _txtTemplate.Text.Trim(), MappingPath = _txtMapping.Text.Trim(), Rule = _renameFields.ReadRule(),
                 Overwrite = _rbOverwrite.Checked, OutputFolder = _txtOutput.Text.Trim()
             }
         };
