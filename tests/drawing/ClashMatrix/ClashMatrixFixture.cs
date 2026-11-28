@@ -52,6 +52,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "editcases") return EditCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "finish") return FinishCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "runwindow") return RunWindow(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
             reportPath = args[2]; checks = new XElement("Acceptance", new XAttribute("Nwf", doc.FileName));
             string project = (string)request.Attribute("Project"), output = Path.GetDirectoryName(args[2]);
@@ -146,6 +147,36 @@ public sealed class ClashMatrixFixture : AddInPlugin
         {
             if (checks == null) checks = new XElement("Acceptance"); checks.SetAttributeValue("Passed", false); checks.Add(new XElement("Exception", ex.ToString())); new XDocument(checks).Save(args[2]); return 1;
         }
+    }
+
+    /// <summary>Read only: what the named selection sets contain (search conditions, or the explicit items grouped by model
+    /// file, layer and class), so they can be rebuilt in a generated NWF. 2026-11-28, the user's HIDE / Transparant sets.</summary>
+    static XElement DumpSets(Document doc, string names)
+    {
+        var wanted = new HashSet<string>(names.Split(';').Select(n => n.Trim()).Where(n => n.Length > 0), StringComparer.OrdinalIgnoreCase);
+        var root = new XElement("Sets", new XAttribute("Nwf", doc.FileName), new XAttribute("Models", doc.Models.Count));
+        IEnumerable<SavedItem> All(GroupItem g) { foreach (SavedItem c in g.Children) { yield return c; if (c is GroupItem sub) foreach (var x in All(sub)) yield return x; } }
+        string FileOf(ModelItem i) { for (var x = i; x != null; x = x.Parent) { var m = doc.Models.FirstOrDefault(mm => mm.RootItem == x); if (m != null) return m.FileName; } return ""; }
+        string LayerOf(ModelItem i) { for (var x = i; x != null; x = x.Parent) if (x.ClassDisplayName == "Layer") return x.DisplayName; return ""; }
+        foreach (SavedItem item in All(doc.SelectionSets.RootItem))
+        {
+            if (!(item is SelectionSet set) || (wanted.Count > 0 && !wanted.Contains(set.DisplayName))) continue;
+            var e = new XElement("Set", new XAttribute("Name", set.DisplayName), new XAttribute("IsSearch", set.HasSearch), new XAttribute("Parent", set.Parent?.DisplayName ?? ""));
+            if (set.HasSearch)
+                foreach (SearchCondition c in set.Search.SearchConditions)
+                    e.Add(new XElement("Condition", new XAttribute("Category", c.CategoryCombinedName?.ToString() ?? ""), new XAttribute("Property", c.PropertyCombinedName?.Name ?? ""),
+                        new XAttribute("Comparison", c.Comparison), new XAttribute("Value", c.Value?.ToDisplayString() ?? ""), new XAttribute("Options", c.Options)));
+            var items = set.GetSelectedItems(doc);
+            e.Add(new XAttribute("Items", items.Count));
+            foreach (var g in items.GroupBy(i => FileOf(i) + "|" + LayerOf(i) + "|" + i.ClassDisplayName).OrderBy(g => g.Key))
+            {
+                var parts = g.Key.Split('|');
+                e.Add(new XElement("Group", new XAttribute("File", Path.GetFileName(parts[0])), new XAttribute("Layer", parts[1]), new XAttribute("Class", parts[2]), new XAttribute("Count", g.Count()),
+                    new XAttribute("Sample", string.Join(" / ", g.First().AncestorsAndSelf.Reverse().Select(a => a.DisplayName).Take(6)))));
+            }
+            root.Add(e);
+        }
+        return root;
     }
     int EditCases(Document doc, XElement request, string report)
     {
