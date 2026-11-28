@@ -77,6 +77,8 @@
 		<Compile Include="..\..\C3D_Pro_Tools\Features\Sheets\Application\**\*.cs" Link="Application\Sheets\%(RecursiveDir)%(Filename)%(Extension)" />
 		<!-- Application layer: also free of Autodesk types (it reaches the drawing only through ISplitDrawingAccess). -->
 		<Compile Include="..\..\C3D_Pro_Tools\Features\Networks\Application\**\*.cs" Link="Application\Networks\%(RecursiveDir)%(Filename)%(Extension)" />
+		<Compile Include="..\..\C3D_Pro_Tools\Features\ProfileTool\Logic\*.cs" Link="Engine\ProfileManage\%(Filename)%(Extension)" />
+		<Compile Include="..\..\Shared\WordSearch.cs" Link="Engine\WordSearch.cs" />
 		<Compile Include="..\..\Shared\NavisLinkProtocol.cs" Link="Engine\NavisLinkProtocol.cs" />
 		<Compile Include="..\..\Shared\C3DProLogger.cs" Link="Engine\C3DProLogger.cs" />
 	</ItemGroup>

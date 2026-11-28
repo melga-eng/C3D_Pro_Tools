@@ -1,368 +1,367 @@
 using System.Drawing;
+using System.Text.Json;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.ApplicationServices;
-using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.Civil.ApplicationServices;
-using Autodesk.Civil.DatabaseServices.Styles;
 
 namespace C3DProTools.ProfileTool
 {
-    /// <summary>Modal dialog: profile list by surface, delete checked, create surface profiles on all alignments.</summary>
+    /// <summary>Flat editable list. Drawing access stays in the scanner/operations. Changes are previewed in the window.</summary>
     public sealed class ProfileManagerForm : Form
     {
-        private const string AllSurfaces = "(all)";
-        private const string NoSurface = "(no surface / not EG)";
-
+        private const string All = "(all)", NoSurface = "(no surface / not EG)", Keep = "(leave unchanged)";
         private readonly Document _doc;
         private readonly CivilDocument _civil;
         private ScanResult _scan;
+        private bool _filling, _running;
+        private readonly Preferences _saved = Preferences.Load();
+        private readonly HashSet<string> _checked = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ProfileEdit> _edits = new(StringComparer.OrdinalIgnoreCase);
+        private ProfileManageSettings _preview;
+        private readonly ComboBox _filter = Combo(210), _alignment = Combo(220), _type = Combo(130);
+        private readonly TextBox _search = Box("Search: words, -exclude, * wildcard", 270);
+        private readonly DataGridView _grid = new ProfileGrid();
+        private readonly TextBox _report = new() { Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Both,
+            Dock = DockStyle.Fill, Font = StyleUi.Mono, BackColor = StyleUi.Panel, AccessibleName = "Per-profile report and preview" };
+        private readonly Label _status = new() { AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 7, 3, 3) };
+        private readonly TextBox _find = Box("Find", 120), _replace = Box("Replace", 120), _prefix = Box("Prefix", 120), _suffix = Box("Suffix", 120);
+        private readonly TextBox _pattern = Box("Pattern, e.g. {alignment}-{type}-{name}", 390);
+        private readonly ComboBox _bStyle = Combo(240), _bLabels = Combo(240), _bLayer = Combo(240);
+        private readonly ComboBox _cSurface = Combo(250), _cStyle = Combo(250), _cLabels = Combo(250), _cLayer = Combo(250);
+        private readonly TextBox _cName = Box("{alignment}_{surface}", 250);
+        private readonly CheckBox _cSkip = new() { Text = "Skip alignments already using this surface", Checked = true, AutoSize = true };
+        private readonly Button _apply;
+        private readonly Button _table;
 
-        private readonly ComboBox _filter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-        private readonly CheckBox _egOnly = new() { Text = "Surface (EG) profiles only", AutoSize = true, Checked = true };
-        private readonly DataGridView _grid = new();
-        private readonly Button _checkShown = new() { Text = "Check shown", AutoSize = true };
-        private readonly Button _uncheckAll = new() { Text = "Uncheck all", AutoSize = true };
-        private readonly Button _checkCleanup = new() { Text = "Check empty + duplicates", AutoSize = true };
-        private readonly Button _delete = new() { Text = "Delete checked", AutoSize = true };
-        private readonly Button _rescan = new() { Text = "Rescan", AutoSize = true };
-
-        private readonly ComboBox _cSurface = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        private readonly ComboBox _cStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        private readonly ComboBox _cLabels = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        private readonly ComboBox _cLayer = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        private readonly TextBox _cName = new() { Text = "{alignment}_{surface}", Width = 260 };
-        private readonly CheckBox _cSkip = new() { Text = "Skip alignments that already have a profile from this surface", AutoSize = true, Checked = true };
-        private readonly Button _create = new() { Text = "Create on all alignments", AutoSize = true };
-
-        private readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray };
-
-        private sealed class Item
-        {
-            public ObjectId Id;
-            public string Name;
-            public override string ToString() => Name;
-        }
+        private sealed class ProfileGrid : DataGridView { public ProfileGrid() { DoubleBuffered = true; } }
 
         public ProfileManagerForm(Document doc, CivilDocument civil)
         {
-            _doc = doc;
-            _civil = civil;
-
-            Text = "Profile Manager";
-            StartPosition = FormStartPosition.CenterParent;
-            Size = new Size(1100, 760);
-            MinimumSize = new Size(800, 560);
-            Font = new System.Drawing.Font("Segoe UI", 9f);
-
+            _doc = doc; _civil = civil;
+            Text = "Profile Manager"; StartPosition = FormStartPosition.CenterParent;
+            Size = new Size(1100, 760); MinimumSize = new Size(900, 650);
+            Font = StyleUi.Base; BackColor = StyleUi.Surface; ForeColor = StyleUi.Text;
+            AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96); ShowInTaskbar = false;
             BuildGrid();
+            foreach (var pair in new[] { (_filter, "Filter by surface"), (_alignment, "Filter by alignment"), (_type, "Filter by profile type"),
+                (_bStyle, "Batch profile style"), (_bLabels, "Batch profile label set"), (_bLayer, "Batch profile layer"),
+                (_cSurface, "Create from surface"), (_cStyle, "Create profile style"), (_cLabels, "Create profile label set"), (_cLayer, "Create profile layer") })
+                pair.Item1.AccessibleName = pair.Item2;
+            _apply = StyleUi.Primary("Apply preview", (_, _) => ApplyPreview()); _apply.Enabled = false;
+            _table = StyleUi.Secondary("Preview table edits", (_, _) => PrepareTable());
             Controls.Add(BuildLayout());
-
-            _filter.SelectedIndexChanged += (_, _) => FillGrid();
-            _egOnly.CheckedChanged += (_, _) => FillGrid();
-            _checkShown.Click += (_, _) => SetChecks(true);
-            _uncheckAll.Click += (_, _) => SetChecks(false);
-            _checkCleanup.Click += (_, _) => CheckCleanup();
-            _delete.Click += (_, _) => DeleteChecked();
-            _rescan.Click += (_, _) => Rescan();
-            _create.Click += (_, _) => CreateProfiles();
-            _grid.CellValueChanged += (_, _) => UpdateDeleteText();
-            _grid.CurrentCellDirtyStateChanged += (_, _) =>
-            {
-                if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
-            };
-
-            FillCreateLists();
-            Rescan();
+            foreach (var cb in new[] { _filter, _alignment, _type }) cb.SelectedIndexChanged += (_, _) => { if (!_filling) FillGrid(); };
+            _search.TextChanged += (_, _) => { if (!_filling) FillGrid(); };
+            foreach (var box in new[] { _find, _replace, _prefix, _suffix, _pattern, _cName }) box.TextChanged += (_, _) => InvalidatePreview();
+            foreach (var combo in new[] { _bStyle, _bLabels, _bLayer, _cSurface, _cStyle, _cLabels, _cLayer }) combo.SelectedIndexChanged += (_, _) => InvalidatePreview();
+            _cSkip.CheckedChanged += (_, _) => InvalidatePreview();
+            _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.CurrentCell is DataGridViewCheckBoxCell && _grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+            _grid.CellValueChanged += GridChanged;
+            _grid.DataError += (_, e) => { _report.Text = e.Exception.Message; e.ThrowException = false; };
+            _grid.CellEndEdit += (_, _) => InvalidatePreview();
+            FormClosing += (_, e) => { if (_running) e.Cancel = true; else SaveChoices(); };
+            _filling = true;
+            FillChoices(); RestoreChoices(); Rescan();
+            _filling = false; FillGrid();
         }
 
-        // ---------- layout ----------
-
+        private static ComboBox Combo(int width) => new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = width, Margin = new Padding(3, 4, 8, 4) };
+        private static TextBox Box(string hint, int width) => new() { PlaceholderText = hint, Width = width, Margin = new Padding(3, 4, 8, 4), AccessibleName = hint };
+        private static Label Caption(string text) => new() { Text = text, AutoSize = true, ForeColor = StyleUi.Muted, Margin = new Padding(3, 8, 2, 3) };
+        private static FlowLayoutPanel Row(params Control[] controls)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = Padding.Empty };
+            row.Controls.AddRange(controls); return row;
+        }
+        private static TableLayoutPanel Stack() => new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = Padding.Empty };
+        private void AddColumn(string name, string caption, int width, bool edit = false)
+        {
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = caption, Width = width,
+                ReadOnly = !edit, SortMode = DataGridViewColumnSortMode.Automatic });
+        }
         private void BuildGrid()
         {
-            _grid.Dock = DockStyle.Fill;
-            _grid.AllowUserToAddRows = false;
-            _grid.AllowUserToDeleteRows = false;
-            _grid.RowHeadersVisible = false;
-            _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-            _grid.BackgroundColor = SystemColors.Window;
-
-            _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "chk", HeaderText = "", FillWeight = 4, SortMode = DataGridViewColumnSortMode.Automatic });
-            AddText("surface", "Surface", 24);
-            AddText("alignment", "Alignment", 22);
-            AddText("profile", "Profile", 34);
-            AddText("type", "Type", 7);
-            AddText("match", "Matched by", 10);
-            AddText("note", "Note", 8);
-        }
-
-        private void AddText(string name, string header, float weight)
-        {
-            _grid.Columns.Add(new DataGridViewTextBoxColumn
+            _grid.Dock = DockStyle.Fill; _grid.BackgroundColor = StyleUi.Panel; _grid.BorderStyle = BorderStyle.None;
+            _grid.AllowUserToAddRows = false; _grid.AllowUserToDeleteRows = false; _grid.RowHeadersVisible = false;
+            _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+            _grid.EnableHeadersVisualStyles = false; _grid.ColumnHeadersDefaultCellStyle.BackColor = StyleUi.Header;
+            _grid.ColumnHeadersDefaultCellStyle.ForeColor = StyleUi.HeaderText; _grid.DefaultCellStyle.SelectionBackColor = StyleUi.AccentSoft;
+            _grid.DefaultCellStyle.SelectionForeColor = StyleUi.Text; _grid.GridColor = StyleUi.Border;
+            _grid.AccessibleName = "Profiles; edit names and descriptions, tick rows for batch actions";
+            _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "check", HeaderText = "Tick", Width = 42, SortMode = DataGridViewColumnSortMode.Automatic });
+            AddColumn("profile", "Profile name (editable)", 225, true); AddColumn("alignment", "Alignment", 175);
+            _grid.Columns["check"].Frozen = true; _grid.Columns["profile"].Frozen = true;
+            _grid.SortCompare += (_, e) =>
             {
-                Name = name, HeaderText = header, FillWeight = weight, ReadOnly = true,
-                SortMode = DataGridViewColumnSortMode.Automatic,
-            });
+                if (e.Column.Name == "stations")
+                {
+                    var a = _grid.Rows[e.RowIndex1].Tag as ProfileRow; var b = _grid.Rows[e.RowIndex2].Tag as ProfileRow;
+                    e.SortResult = Nullable.Compare(a?.Start, b?.Start); e.Handled = true;
+                }
+            };
+            AddColumn("type", "Type", 100); AddColumn("surface", "Surface", 175); AddColumn("style", "Style", 175);
+            AddColumn("labels", "Label set (per view)", 190); AddColumn("layer", "Layer", 210);
+            AddColumn("description", "Description (editable)", 230, true); AddColumn("stations", "Station range", 160);
+            AddColumn("views", "Shown in profile views", 210); AddColumn("reference", "Data reference", 100);
+            AddColumn("readonly", "Read-only reason", 270); AddColumn("match", "Matched by", 110); AddColumn("note", "Note", 90);
         }
-
         private Control BuildLayout()
         {
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(8) };
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-            var top = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
-            top.Controls.Add(new Label { Text = "Surface:", AutoSize = true, Margin = new Padding(0, 7, 4, 0) });
-            top.Controls.Add(_filter);
-            top.Controls.Add(Spacer());
-            top.Controls.Add(_egOnly);
-            top.Controls.Add(Spacer());
-            top.Controls.Add(_checkShown);
-            top.Controls.Add(_uncheckAll);
-            top.Controls.Add(_checkCleanup);
-            top.Controls.Add(_delete);
-            top.Controls.Add(Spacer());
-            top.Controls.Add(_rescan);
-            _egOnly.Margin = new Padding(3, 7, 3, 0);
-            root.Controls.Add(top, 0, 0);
-
-            root.Controls.Add(_grid, 0, 1);
-
-            var create = new GroupBox { Text = "Create surface profiles on all alignments", Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
-            var t = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4 };
-            AddField(t, 0, 0, "Surface", _cSurface);
-            AddField(t, 0, 2, "Profile style", _cStyle);
-            AddField(t, 1, 0, "Label set", _cLabels);
-            AddField(t, 1, 2, "Layer", _cLayer);
-            AddField(t, 2, 0, "Name", _cName);
-            t.Controls.Add(new Label { Text = "Tokens: {alignment} {surface}", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(3, 7, 3, 0) }, 2, 2);
-            t.SetColumnSpan(t.GetControlFromPosition(2, 2), 2);
-            t.Controls.Add(_cSkip, 0, 3);
-            t.SetColumnSpan(_cSkip, 3);
-            t.Controls.Add(_create, 3, 3);
-            create.Controls.Add(t);
-            root.Controls.Add(create, 0, 2);
-
-            root.Controls.Add(_status, 0, 3);
+            var root = Stack(); root.AutoSize = false; root.Padding = new Padding(12); root.RowCount = 7;
+            root.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new(SizeType.AutoSize)); root.RowStyles.Add(new(SizeType.AutoSize));
+            root.RowStyles.Add(new(SizeType.Percent, 70)); root.RowStyles.Add(new(SizeType.AutoSize));
+            root.RowStyles.Add(new(SizeType.AutoSize)); root.RowStyles.Add(new(SizeType.Percent, 30)); root.RowStyles.Add(new(SizeType.AutoSize));
+            root.Controls.Add(new Label { Text = "PROFILE MANAGER   |   " + System.IO.Path.GetFileName(_doc.Name), AutoSize = true,
+                Font = StyleUi.Heading, ForeColor = StyleUi.Header, Margin = new Padding(3, 3, 3, 9) }, 0, 0);
+            var filters = Stack();
+            filters.Controls.Add(Row(Caption("Search"), _search, Caption("Alignment"), _alignment, Caption("Type"), _type));
+            filters.Controls.Add(Row(Caption("Surface"), _filter, StyleUi.Secondary("Check shown", (_, _) => SetChecks(true)),
+                StyleUi.Secondary("Uncheck all", (_, _) => SetChecks(false)),
+                StyleUi.Secondary("Check empty + duplicates", (_, _) => CheckCleanup()), StyleUi.Secondary("Rescan", (_, _) => Safe(Rescan))));
+            root.Controls.Add(filters, 0, 1); root.Controls.Add(_grid, 0, 2);
+            root.Controls.Add(Row(_table, StyleUi.Secondary("Preview copy ticked", (_, _) => Prepare(ActionSettings(ProfileManageAction.Copy))),
+                StyleUi.Secondary("Preview delete ticked", (_, _) => Prepare(ActionSettings(ProfileManageAction.Delete))), _status), 0, 3);
+            var tabs = new TabControl { Dock = DockStyle.Fill, Height = 154, MinimumSize = new Size(0, 154), AccessibleName = "Batch actions and create profiles" };
+            var rename = new TabPage("Rename ticked") { BackColor = StyleUi.Panel, AutoScroll = true };
+            var ren = Stack();
+            ren.Controls.Add(Row(_find, _replace, _prefix, _suffix));
+            ren.Controls.Add(Row(Caption("Or pattern"), _pattern, StyleUi.Secondary("Preview rename", (_, _) => PreviewRename())));
+            ren.Controls.Add(Caption("Tokens: {name} {alignment} {type} {surface}. A pattern replaces the whole name; otherwise find/replace and prefix/suffix apply."));
+            rename.Controls.Add(ren); tabs.TabPages.Add(rename);
+            var props = new TabPage("Style / labels / layer") { BackColor = StyleUi.Panel, AutoScroll = true };
+            var batch = Stack(); batch.Controls.Add(Row(Caption("Style"), _bStyle, Caption("Label set"), _bLabels, Caption("Layer"), _bLayer));
+            batch.Controls.Add(Row(StyleUi.Secondary("Preview changes to ticked", (_, _) => PreviewProperties()),
+                Caption("Label sets replace profile label groups in every view of the alignment.")));
+            props.Controls.Add(batch); tabs.TabPages.Add(props);
+            var create = new TabPage("Create on all alignments") { BackColor = StyleUi.Panel, AutoScroll = true };
+            var c = Stack();
+            c.Controls.Add(Row(Caption("Surface"), _cSurface, Caption("Style"), _cStyle, Caption("Label set"), _cLabels));
+            c.Controls.Add(Row(Caption("Layer"), _cLayer, Caption("Name"), _cName, _cSkip));
+            c.Controls.Add(Row(StyleUi.Secondary("Preview create on all alignments", (_, _) => PreviewCreate()), Caption("Tokens: {alignment} {surface}. Empty profiles are removed.")));
+            create.Controls.Add(c); tabs.TabPages.Add(create); root.Controls.Add(tabs, 0, 4);
+            root.Controls.Add(_report, 0, 5);
+            var close = StyleUi.Secondary("Close", (_, _) => Close()); close.DialogResult = DialogResult.Cancel; CancelButton = close;
+            root.Controls.Add(Row(_apply, close, Caption("Review the full report before applying. Each run is grouped for Undo; verify on a drawing copy.")), 0, 6);
             return root;
         }
 
-        private static void AddField(TableLayoutPanel t, int row, int col, string label, Control c)
+        private void Safe(Action action)
         {
-            t.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 7, 3, 0) }, col, row);
-            t.Controls.Add(c, col + 1, row);
+            if (_running) return;
+            try { action(); } catch (Exception ex) { _report.Text = ex.Message; _apply.Enabled = false; }
         }
-
-        private static Control Spacer() => new Panel { Width = 16, Height = 1 };
-
-        // ---------- data ----------
-
+        private static string Pick(ComboBox c) => c.SelectedItem?.ToString() ?? "";
+        private static string Optional(ComboBox c) => Pick(c) == Keep ? null : Pick(c);
+        private void FillChoices()
+        {
+            var choices = ProfileScanner.Choices(_doc.Database, _civil);
+            foreach (var pair in new[] { (_bStyle, _cStyle, choices.Styles), (_bLabels, _cLabels, choices.LabelSets), (_bLayer, _cLayer, choices.Layers) })
+            {
+                pair.Item1.Items.Add(Keep); pair.Item1.Items.AddRange(pair.Item3.ToArray()); pair.Item1.SelectedIndex = 0;
+                pair.Item2.Items.AddRange(pair.Item3.ToArray()); if (pair.Item2.Items.Count > 0) pair.Item2.SelectedIndex = 0;
+            }
+            Select(_cStyle, choices.DefaultStyle); Select(_cLabels, choices.EmptyLabelSet); Select(_cLayer, choices.CurrentLayer);
+        }
+        private static void Select(ComboBox c, string value)
+        {
+            int i = c.FindStringExact(value ?? ""); c.SelectedIndex = i >= 0 ? i : c.Items.Count > 0 ? 0 : -1;
+        }
         private void Rescan()
         {
-            Cursor = Cursors.WaitCursor;
-            try { _scan = ProfileScanner.Scan(_doc.Database, _civil); }
-            finally { Cursor = Cursors.Default; }
-
-            string keep = _filter.SelectedItem as string;
-            _filter.Items.Clear();
-            _filter.Items.Add($"{AllSurfaces}  [{_scan.Rows.Count}]");
-            foreach (var s in _scan.Surfaces)
-                _filter.Items.Add($"{s.Name}  [{_scan.Rows.Count(r => r.IsFrom(s.Name, false))}]");
-            _filter.Items.Add($"{NoSurface}  [{_scan.Rows.Count(r => r.Surface == "")}]");
-            int ambiguous = _scan.Rows.Count(r => r.IsAmbiguous);
-
-            int idx = 0;
-            if (keep != null)
-                for (int i = 0; i < _filter.Items.Count; i++)
-                    if (Strip((string)_filter.Items[i]) == Strip(keep)) idx = i;
-            _filter.SelectedIndex = idx;   // fills the grid
-
-            string sel = (_cSurface.SelectedItem as Item)?.Name;
-            _cSurface.Items.Clear();
-            foreach (var s in _scan.Surfaces) _cSurface.Items.Add(new Item { Id = s.Id, Name = s.Name });
-            SelectByName(_cSurface, sel);
-
-            _status.Text = $"{_scan.AlignmentIds.Count} alignments, {_scan.Rows.Count} profiles, "
-                         + $"{_scan.Rows.Count(r => r.IsSurfaceProfile)} surface profiles"
-                         + $", {_scan.Rows.Count(r => r.IsEmpty)} empty, {_scan.Rows.Count(r => r.IsDuplicate)} duplicate"
-                         + (ambiguous > 0 ? $", {ambiguous} ambiguous (yellow: elevations match more than one surface, never auto-checked)" : "")
-                         + ".";
+            bool filling = _filling; _filling = true;
+            try
+            {
+                var surface = Pick(_filter); var alignment = Pick(_alignment); var type = Pick(_type); var createSurface = Pick(_cSurface);
+                _scan = ProfileScanner.Scan(_doc.Database, _civil);
+                foreach (var p in new[] { (_filter, _scan.Surfaces.Select(s => s.Name).Append(NoSurface)),
+                    (_alignment, _scan.Rows.Select(r => r.Alignment).Distinct().OrderBy(n => n)), (_type, _scan.Rows.Select(r => r.Type.ToString()).Distinct().OrderBy(n => n)) })
+                { p.Item1.Items.Clear(); p.Item1.Items.Add(All); p.Item1.Items.AddRange(p.Item2.ToArray()); }
+                Select(_filter, surface.Length > 0 ? surface : _saved.SurfaceFilter); Select(_alignment, alignment.Length > 0 ? alignment : _saved.AlignmentFilter);
+                Select(_type, type.Length > 0 ? type : _saved.TypeFilter);
+                _cSurface.Items.Clear(); _cSurface.Items.AddRange(_scan.Surfaces.Select(s => s.Name).ToArray());
+                Select(_cSurface, createSurface.Length > 0 ? createSurface : _saved.CreateSurface);
+                _checked.IntersectWith(_scan.Rows.Select(r => r.Handle));
+                foreach (string h in _edits.Keys.Where(h => !_scan.Rows.Any(r => r.Handle == h)).ToList()) _edits.Remove(h);
+            }
+            finally { _filling = filling; }
+            FillGrid();
         }
-
-        private static string Strip(string filterItem)
-        {
-            int i = filterItem.LastIndexOf("  [", StringComparison.Ordinal);
-            return i < 0 ? filterItem : filterItem.Substring(0, i);
-        }
-
         private void FillGrid()
         {
             if (_scan == null) return;
-            string f = Strip(_filter.SelectedItem as string ?? AllSurfaces);
-
-            IEnumerable<ProfileRow> rows = _scan.Rows;
-            if (_egOnly.Checked) rows = rows.Where(r => r.IsSurfaceProfile);
-            if (f == NoSurface) rows = rows.Where(r => r.Surface == "");
-            else if (f != AllSurfaces) rows = rows.Where(r => r.IsFrom(f, true));
-
-            _grid.SuspendLayout();
+            bool filling = _filling; _filling = true;
+            var sorted = _grid.SortedColumn ?? (_grid.Columns.Contains(_saved.SortColumn) ? _grid.Columns[_saved.SortColumn] : null);
+            var direction = _grid.SortedColumn != null ? _grid.SortOrder : _saved.SortDescending ? SortOrder.Descending : SortOrder.Ascending;
             _grid.Rows.Clear();
-            foreach (var r in rows.OrderBy(r => r.Surface).ThenBy(r => r.Alignment).ThenBy(r => r.Profile))
+            string surface = Pick(_filter), alignment = Pick(_alignment), type = Pick(_type);
+            foreach (var r in _scan.Rows.OrderBy(r => r.Alignment).ThenBy(r => r.Profile))
             {
-                int i = _grid.Rows.Add(false, r.Surface, r.Alignment, r.Profile, r.Type.ToString(), r.Match, r.Note);
-                var gr = _grid.Rows[i];
-                gr.Tag = r;
-                if (r.IsAmbiguous) gr.DefaultCellStyle.BackColor = Color.LightYellow;
-                else if (r.IsEmpty || r.IsDuplicate) gr.DefaultCellStyle.BackColor = Color.MistyRose;
-                else if (r.Match == "name only" || r.Match == "none") gr.DefaultCellStyle.ForeColor = Color.Gray;
+                if (!ProfileManageRules.Matches(r.NameInfo(), _search.Text, alignment == All ? "" : alignment, type == All ? "" : type, "")) continue;
+                if (surface == NoSurface ? r.Surface != "" : surface != All && !r.IsFrom(surface, true)) continue;
+                _edits.TryGetValue(r.Handle, out var edit);
+                var row = _grid.Rows[_grid.Rows.Add(_checked.Contains(r.Handle), edit?.Name ?? r.Profile, r.Alignment, r.Type.ToString(), r.Surface,
+                    r.Style, r.LabelSet, r.Layer, edit?.Description ?? r.Description, r.Stations, r.Views, r.IsReference ? "Yes" : "No", r.ReadOnlyReason, r.Match, r.Note)];
+                row.Tag = r;
+                if (r.ReadOnlyReason.Length > 0)
+                {
+                    row.ReadOnly = true; row.DefaultCellStyle.ForeColor = StyleUi.Muted; row.DefaultCellStyle.BackColor = StyleUi.Surface;
+                    row.Cells["readonly"].ToolTipText = r.ReadOnlyReason;
+                }
+                else if (r.IsAmbiguous) row.DefaultCellStyle.BackColor = Color.LightYellow;
+                else if (r.IsEmpty || r.IsDuplicate) row.DefaultCellStyle.BackColor = Color.MistyRose;
             }
-            _grid.ResumeLayout();
-            UpdateDeleteText();
+            if (sorted != null && direction != SortOrder.None) _grid.Sort(sorted, direction == SortOrder.Ascending ? System.ComponentModel.ListSortDirection.Ascending : System.ComponentModel.ListSortDirection.Descending);
+            _filling = filling; UpdateStatus();
         }
-
-        private void CheckCleanup()
+        private void GridChanged(object sender, DataGridViewCellEventArgs e)
         {
-            foreach (DataGridViewRow gr in _grid.Rows)
+            if (_filling || e.RowIndex < 0 || _grid.Rows[e.RowIndex].Tag is not ProfileRow r) return;
+            var row = _grid.Rows[e.RowIndex];
+            if (_grid.Columns[e.ColumnIndex].Name == "check")
+            { if (row.Cells["check"].Value is true) _checked.Add(r.Handle); else _checked.Remove(r.Handle); }
+            else
             {
-                var r = (ProfileRow)gr.Tag;
-                gr.Cells["chk"].Value = r.IsEmpty || r.IsDuplicate;
+                string name = Convert.ToString(row.Cells["profile"].Value), desc = Convert.ToString(row.Cells["description"].Value);
+                if (name == r.Profile && desc == r.Description) _edits.Remove(r.Handle);
+                else _edits[r.Handle] = new ProfileEdit { Handle = r.Handle, Name = name == r.Profile ? null : name, Description = desc == r.Description ? null : desc };
             }
-            UpdateDeleteText();
+            InvalidatePreview(); UpdateStatus();
         }
-
+        private void UpdateStatus()
+        {
+            _status.Text = $"{_grid.Rows.Count}/{_scan?.Rows.Count ?? 0} shown; {_checked.Count} ticked; {_edits.Count} table edits";
+            _table.Enabled = _edits.Count > 0;
+        }
+        private void InvalidatePreview() { _preview = null; _apply.Enabled = false; }
         private void SetChecks(bool value)
         {
-            foreach (DataGridViewRow gr in _grid.Rows)
+            if (!value) _checked.Clear();
+            else foreach (DataGridViewRow row in _grid.Rows)
+                if (row.Tag is ProfileRow r && r.ReadOnlyReason.Length == 0 && !r.IsAmbiguous) _checked.Add(r.Handle);
+            FillGrid(); InvalidatePreview();
+        }
+        private void CheckCleanup()
+        {
+            foreach (DataGridViewRow row in _grid.Rows)
+                if (row.Tag is ProfileRow r && r.ReadOnlyReason.Length == 0)
+                { if ((r.IsEmpty || r.IsDuplicate) && !r.IsAmbiguous) _checked.Add(r.Handle); else _checked.Remove(r.Handle); }
+            FillGrid(); InvalidatePreview();
+        }
+        private ProfileManageSettings ActionSettings(ProfileManageAction action) => new() { Drawing = _doc.Name, Action = action, Handles = _checked.ToList() };
+        private void PrepareTable()
+        {
+            _grid.EndEdit();
+            Prepare(new() { Drawing = _doc.Name, Action = ProfileManageAction.Edit, Edits = _edits.Values.ToList() });
+        }
+        private void PreviewRename()
+        {
+            var s = ActionSettings(ProfileManageAction.Rename);
+            s.Rename = new() { Find = _find.Text, Replace = _replace.Text, Prefix = _prefix.Text, Suffix = _suffix.Text, Pattern = _pattern.Text };
+            Prepare(s);
+        }
+        private void PreviewProperties()
+        {
+            var s = ActionSettings(ProfileManageAction.Rename); s.Style = Optional(_bStyle); s.LabelSet = Optional(_bLabels); s.Layer = Optional(_bLayer);
+            Prepare(s);
+        }
+        private void PreviewCreate() => Prepare(new() { Drawing = _doc.Name, Action = ProfileManageAction.CreateSurface, Surface = Pick(_cSurface),
+            Style = Pick(_cStyle), LabelSet = Pick(_cLabels), Layer = Pick(_cLayer), CreatePattern = _cName.Text, SkipExisting = _cSkip.Checked });
+        private void Prepare(ProfileManageSettings s) => Safe(() =>
+        {
+            _grid.EndEdit(); InvalidatePreview();
+            if (_edits.Count > 0 && s.Action != ProfileManageAction.Edit) { _report.Text = "Preview and apply the pending table edits first."; return; }
+            var result = ProfileOperations.Manage(_doc, s, false);
+            _report.Text = result.Items.Count == 0 ? "Tick at least one profile." : "PREVIEW - no changes applied.\r\n" + result.Text();
+            _preview = s; _apply.Enabled = result.Items.Any(i => i.Status == "Planned");
+        });
+        private void ApplyPreview() => Safe(() =>
+        {
+            if (_preview == null) return;
+            var s = _preview;
+            if (s.Action == ProfileManageAction.Delete)
             {
-                var r = (ProfileRow)gr.Tag;
-                // "Check shown" never ticks ambiguous rows; tick those by hand if they really are from this surface.
-                gr.Cells["chk"].Value = value && !r.IsAmbiguous;
+                var latest = ProfileOperations.Manage(_doc, s, false);
+                _report.Text = "DELETE PREVIEW\r\n" + latest.Text();
+                if (!ConfirmDelete(latest)) return;
             }
-            UpdateDeleteText();
-        }
-
-        private List<ProfileRow> CheckedRows() =>
-            _grid.Rows.Cast<DataGridViewRow>()
-                 .Where(gr => gr.Cells["chk"].Value is true)
-                 .Select(gr => (ProfileRow)gr.Tag)
-                 .ToList();
-
-        private void UpdateDeleteText()
-        {
-            int n = _grid.Rows.Cast<DataGridViewRow>().Count(gr => gr.Cells["chk"].Value is true);
-            _delete.Text = $"Delete checked ({n})";
-            _delete.Enabled = n > 0;
-        }
-
-        // ---------- actions ----------
-
-        private void DeleteChecked()
-        {
-            var rows = CheckedRows();
-            if (rows.Count == 0) return;
-
-            var bySurface = rows.GroupBy(r => r.Surface == "" ? "(no surface)" : r.Surface)
-                                .Select(g => $"  {g.Key}: {g.Count()}");
-            var nonEg = rows.Count(r => !r.IsSurfaceProfile);
-            string msg = $"Delete {rows.Count} profile(s)?{Environment.NewLine}{Environment.NewLine}"
-                       + string.Join(Environment.NewLine, bySurface)
-                       + (nonEg > 0 ? $"{Environment.NewLine}{Environment.NewLine}WARNING: {nonEg} of them are NOT surface profiles (design/layout etc.)." : "")
-                       + $"{Environment.NewLine}{Environment.NewLine}Profile views that show them lose those lines. UNDO after closing reverts the whole PROFILEMGR session.";
-            if (MessageBox.Show(this, msg, "Delete profiles", MessageBoxButtons.YesNo,
-                    nonEg > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question) != DialogResult.Yes) return;
-
-            var report = ProfileOperations.Delete(_doc, rows);
-            Rescan();
-            MessageBox.Show(this, report.Summary("Deleted"), "Delete profiles");
-        }
-
-        private void CreateProfiles()
-        {
-            if (_cSurface.SelectedItem is not Item surface) { MessageBox.Show(this, "Pick a surface."); return; }
-            if (_cStyle.SelectedItem is not Item style) { MessageBox.Show(this, "Pick a profile style."); return; }
-            if (_cLabels.SelectedItem is not Item labels) { MessageBox.Show(this, "Pick a label set."); return; }
-            var layer = _cLayer.SelectedItem as Item;
-
-            string msg = $"Create a profile from '{surface.Name}' on up to {_scan.AlignmentIds.Count} alignment(s)?"
-                       + (_cSkip.Checked ? $"{Environment.NewLine}Alignments that already have one from this surface are skipped." : "");
-            if (MessageBox.Show(this, msg, "Create surface profiles", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-
-            var o = new CreateOptions
+            _running = true; Enabled = false; Cursor = Cursors.WaitCursor;
+            try
             {
-                SurfaceId = surface.Id,
-                SurfaceName = surface.Name,
-                StyleId = style.Id,
-                LabelSetId = labels.Id,
-                LayerId = layer?.Id ?? ObjectId.Null,
-                NameTemplate = _cName.Text,
-                SkipExisting = _cSkip.Checked,
-            };
-            Cursor = Cursors.WaitCursor;
-            OperationReport report;
-            try { report = ProfileOperations.CreateOnAll(_doc, _scan, o); }
-            finally { Cursor = Cursors.Default; }
-            Rescan();
-            MessageBox.Show(this, report.Summary("Created"), "Create surface profiles");
-        }
-
-        private void FillCreateLists()
-        {
-            using var tr = _doc.Database.TransactionManager.StartTransaction();
-
-            foreach (ObjectId id in _civil.Styles.ProfileStyles)
-                _cStyle.Items.Add(new Item { Id = id, Name = ((StyleBase)tr.GetObject(id, OpenMode.ForRead)).Name });
-            foreach (ObjectId id in _civil.Styles.LabelSetStyles.ProfileLabelSetStyles)
-                _cLabels.Items.Add(new Item { Id = id, Name = ((StyleBase)tr.GetObject(id, OpenMode.ForRead)).Name });
-
-            var lt = (LayerTable)tr.GetObject(_doc.Database.LayerTableId, OpenMode.ForRead);
-            var layers = new List<Item>();
-            foreach (ObjectId id in lt)
-            {
-                var l = (LayerTableRecord)tr.GetObject(id, OpenMode.ForRead);
-                if (!l.IsDependent) layers.Add(new Item { Id = id, Name = l.Name });
+                s.AcceptNameWarnings = true;
+                var result = ProfileOperations.Manage(_doc, s);
+                if (s.Action == ProfileManageAction.Edit) foreach (var item in result.Items.Where(i => i.Status == "Done")) _edits.Remove(item.Handle);
+                _report.Text = $"{result.Done} profile(s) changed.\r\n" + result.Text();
+                try { Rescan(); }
+                catch (Exception ex) { _report.AppendText("\r\nCould not refresh the list; the operation report above still applies: " + ex.Message); }
+                InvalidatePreview();
             }
-            _cLayer.Items.Add(new Item { Id = ObjectId.Null, Name = "(current layer)" });
-            foreach (var l in layers.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)) _cLayer.Items.Add(l);
-            _cLayer.SelectedIndex = 0;
-
-            // Default style: the one existing surface profiles use most, else anything with "Existing" in it.
-            string usual = MostUsedEgStyle(tr);
-            SelectByName(_cStyle, usual);
-            if (_cStyle.SelectedIndex < 0) SelectContaining(_cStyle, "Existing");
-            if (_cStyle.SelectedIndex < 0 && _cStyle.Items.Count > 0) _cStyle.SelectedIndex = 0;
-            SelectContaining(_cLabels, "No Label");
-            if (_cLabels.SelectedIndex < 0 && _cLabels.Items.Count > 0) _cLabels.SelectedIndex = 0;
-
-            tr.Commit();
-        }
-
-        private string MostUsedEgStyle(Transaction tr)
+            finally { _running = false; Enabled = true; Cursor = Cursors.Default; }
+        });
+        private bool ConfirmDelete(ProfileManageResult plan)
         {
-            var counts = new Dictionary<string, int>();
-            foreach (ObjectId aid in _civil.GetAlignmentIds())
+            using var confirm = new Form { Text = "Delete profiles - review where they are used", Size = new Size(900, 540),
+                MinimumSize = new Size(640, 400), StartPosition = FormStartPosition.CenterParent, Font = StyleUi.Base,
+                BackColor = StyleUi.Surface, ShowInTaskbar = false };
+            var text = new TextBox { Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Both,
+                Dock = DockStyle.Fill, Font = StyleUi.Mono, Text = "Deleting profiles can remove their view lines and affect bands, corridors and superimposed profiles. Civil 3D may refuse; a mutation failure rolls back the entire run. Alignments are retained.\r\n\r\n" + plan.Text() };
+            var buttons = Row(StyleUi.Primary("Delete listed profiles", (_, _) => confirm.DialogResult = DialogResult.Yes),
+                StyleUi.Secondary("Cancel", (_, _) => confirm.DialogResult = DialogResult.Cancel));
+            buttons.Dock = DockStyle.Bottom; confirm.Controls.Add(text); confirm.Controls.Add(buttons);
+            return confirm.ShowDialog(this) == DialogResult.Yes;
+        }
+        private void RestoreChoices()
+        {
+            _search.Text = _saved.Search;
+            _find.Text = _saved.Find; _replace.Text = _saved.Replace; _prefix.Text = _saved.Prefix; _suffix.Text = _saved.Suffix; _pattern.Text = _saved.Pattern;
+            _cName.Text = _saved.CreatePattern; _cSkip.Checked = _saved.SkipExisting;
+            foreach (var p in new[] { (_cStyle, _saved.CreateStyle), (_cLabels, _saved.CreateLabels), (_cLayer, _saved.CreateLayer),
+                (_bStyle, _saved.BatchStyle), (_bLabels, _saved.BatchLabels), (_bLayer, _saved.BatchLayer) })
+                if (!string.IsNullOrEmpty(p.Item2)) Select(p.Item1, p.Item2);
+        }
+        private void SaveChoices()
+        {
+            _saved.Search = _search.Text; _saved.AlignmentFilter = Pick(_alignment); _saved.TypeFilter = Pick(_type); _saved.SurfaceFilter = Pick(_filter);
+            _saved.Find = _find.Text; _saved.Replace = _replace.Text; _saved.Prefix = _prefix.Text; _saved.Suffix = _suffix.Text; _saved.Pattern = _pattern.Text;
+            _saved.CreateSurface = Pick(_cSurface); _saved.CreateStyle = Pick(_cStyle); _saved.CreateLabels = Pick(_cLabels); _saved.CreateLayer = Pick(_cLayer);
+            _saved.BatchStyle = Pick(_bStyle); _saved.BatchLabels = Pick(_bLabels); _saved.BatchLayer = Pick(_bLayer);
+            _saved.CreatePattern = _cName.Text; _saved.SkipExisting = _cSkip.Checked;
+            _saved.SortColumn = _grid.SortedColumn?.Name ?? "alignment"; _saved.SortDescending = _grid.SortOrder == SortOrder.Descending;
+            _saved.Save();
+        }
+        private sealed class Preferences
+        {
+            public string Search { get; set; } = "";
+            public string AlignmentFilter { get; set; } = All;
+            public string TypeFilter { get; set; } = All;
+            public string SurfaceFilter { get; set; } = All;
+            public string Find { get; set; } = "";
+            public string Replace { get; set; } = "";
+            public string Prefix { get; set; } = "";
+            public string Suffix { get; set; } = "";
+            public string Pattern { get; set; } = "";
+            public string CreatePattern { get; set; } = "{alignment}_{surface}";
+            public string CreateSurface { get; set; } = "";
+            public string CreateStyle { get; set; } = "";
+            public string CreateLabels { get; set; } = "";
+            public string CreateLayer { get; set; } = "";
+            public string BatchStyle { get; set; } = Keep;
+            public string BatchLabels { get; set; } = Keep;
+            public string BatchLayer { get; set; } = Keep;
+            public bool SkipExisting { get; set; } = true;
+            public string SortColumn { get; set; } = "alignment";
+            public bool SortDescending { get; set; }
+            private static string Path => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "C3DProTools", "ProfileManager.json");
+            public static Preferences Load()
             {
-                if (tr.GetObject(aid, OpenMode.ForRead) is not Autodesk.Civil.DatabaseServices.Alignment al) continue;
-                foreach (ObjectId pid in al.GetProfileIds())
-                    if (tr.GetObject(pid, OpenMode.ForRead) is Autodesk.Civil.DatabaseServices.Profile p
-                        && p.ProfileType == Autodesk.Civil.DatabaseServices.ProfileType.EG)
-                        counts[p.StyleName] = counts.TryGetValue(p.StyleName, out int c) ? c + 1 : 1;
+                try { return System.IO.File.Exists(Path) ? JsonSerializer.Deserialize<Preferences>(System.IO.File.ReadAllText(Path)) ?? new() : new(); }
+                catch (Exception ex) { C3DProLogger.Warn("Profile Manager settings could not be read", ex); return new(); }
             }
-            return counts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key).FirstOrDefault();
-        }
-
-        private static void SelectByName(ComboBox cb, string name)
-        {
-            if (name == null) return;
-            for (int i = 0; i < cb.Items.Count; i++)
-                if (cb.Items[i] is Item it && it.Name == name) { cb.SelectedIndex = i; return; }
-        }
-
-        private static void SelectContaining(ComboBox cb, string part)
-        {
-            for (int i = 0; i < cb.Items.Count; i++)
-                if (cb.Items[i] is Item it && it.Name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0) { cb.SelectedIndex = i; return; }
+            public void Save()
+            {
+                try { System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)); System.IO.File.WriteAllText(Path, JsonSerializer.Serialize(this)); }
+                catch (Exception ex) { C3DProLogger.Warn("Profile Manager settings could not be saved", ex); }
+            }
         }
     }
 }

@@ -20,6 +20,7 @@
 		<NavisDir>$([MSBuild]::EnsureTrailingSlash('$(Navisworks2026Dir)'))</NavisDir>
 	</PropertyGroup>
 	<ItemGroup>
+		<Compile Include="..\Shared\WordSearch.cs" Link="Shared\WordSearch.cs" />
 		<Compile Include="..\Shared\NavisLinkProtocol.cs" Link="Shared\NavisLinkProtocol.cs" />
 		<Compile Include="..\Shared\C3DProLogger.cs" Link="Shared\C3DProLogger.cs" />
 	</ItemGroup>
