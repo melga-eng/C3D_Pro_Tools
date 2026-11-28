@@ -1,0 +1,14 @@
+{
+  "Files": [
+    "C:\\Users\\melga\\Desktop\\temp\\IFC Tile 105 N4.dwg",
+    "C:\\Users\\melga\\Desktop\\temp\\REF_BLOCK.dwg",
+    "C:\\Users\\melga\\Desktop\\temp\\AF00020136002H-E00041-MGC-XX-MOD-CS-XX-000004.dwg",
+    "C:\\Users\\melga\\Desktop\\temp\\TEST DRAWING.dwg"
+  ],
+  "Options": {
+    "Corridors": true, "Surfaces": true, "Alignments": true, "CogoPoints": true,
+    "FeatureLines": true, "Parcels": true, "LabelsTables": true, "Annotations": true,
+    "Blocks": true, "CadGeometry": true, "Sheets": true, "DeepPurge": true,
+    "Xrefs": "DetachAll", "DataReferences": "Leave"
+  }
+}

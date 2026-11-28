@@ -15,6 +15,9 @@ namespace C3DProTools
     /// <summary>What one batch run cleans and where the copies go. Plain data (JSON for the no-window command).</summary>
     internal sealed class CleanBatchSettings
     {
+        public static CleanBatchSettings Load(string path) => CleanBatchOperation.Load(path);
+        public void Save(string path) => CleanBatchOperation.Save(path, this);
+
         /// <summary>Single drawings chosen by the user.</summary>
         public List<string> Files { get; set; } = new List<string>();
         /// <summary>A folder whose drawings are all cleaned (with <see cref="IncludeSubfolders"/>); empty for none.</summary>

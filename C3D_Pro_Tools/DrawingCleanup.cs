@@ -18,22 +18,6 @@ using RuntimeException = Autodesk.AutoCAD.Runtime.Exception;
 
 namespace C3DProTools
 {
-    internal enum XrefHandling { Keep, DetachUnreferenced, DetachAll, Bind }
-
-    internal enum DataReferenceHandling { Leave, Strip }
-
-    /// <summary>What the Drawing Cleaner removes.</summary>
-    internal sealed class CleanupOptions
-    {
-        public bool Corridors, Surfaces, Alignments, CogoPoints, FeatureLines, Parcels;
-        public bool LabelsTables, Annotations, Blocks, CadGeometry, Sheets, DeepPurge;
-        /// <summary>Names of the networks to delete (all others are kept).</summary>
-        public readonly HashSet<string> GravityNetworks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public readonly HashSet<string> PressureNetworks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public XrefHandling Xrefs = XrefHandling.Keep;
-        public DataReferenceHandling DataReferences = DataReferenceHandling.Leave;
-    }
-
     /// <summary>What the Drawing Cleaner did, including every object it could not delete (by handle and type).</summary>
     internal sealed class CleanupReport
     {
@@ -176,7 +160,7 @@ namespace C3DProTools
 
         /// <param name="sourceFolder">The folder relative xref paths were relative to (null: leave them).</param>
         /// <param name="targetFolder">The folder the result is saved in (null: in place).</param>
-        private static void Clean(Database db, CleanupOptions o, CleanupReport report, string sourceFolder, string targetFolder)
+        internal static void Clean(Database db, CleanupOptions o, CleanupReport report, string sourceFolder, string targetFolder)
         {
             CivilDocument civil = CivilDocument.GetCivilDocument(db);
             UnlockAllLayers(db, report);
