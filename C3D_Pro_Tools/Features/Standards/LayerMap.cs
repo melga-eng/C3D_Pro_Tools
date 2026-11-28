@@ -132,7 +132,7 @@ namespace C3DProTools.Features.Standards
                     if (btr.IsLayout) count[e.Layer] = count.TryGetValue(e.Layer, out int n) ? n + 1 : 1;
                     if (scope != LayerMapScope.WholeLayers && IsZero(e.Layer) && !Regex.IsMatch(id.ObjectClass.DxfName, "^AECC_(NETWORK|PRESSURE_NETWORK|NETWORK_PART_CONNECTOR|GRAPH)", RegexOptions.IgnoreCase))
                     {
-                        var k = (e.Layer, id.ObjectClass.DxfName, space);
+                        var k = (e.Layer, KindOf(e, id), space);
                         zero[k] = zero.TryGetValue(k, out int z) ? z + 1 : 1;
                     }
                 }
@@ -165,6 +165,8 @@ namespace C3DProTools.Features.Standards
                 var row = new LayerMapRow { Layer = g.Key.layer, Kind = g.Key.kind, Space = g.Key.space, Objects = g.Value };
                 row.FrozenInViewport = lt.Has(g.Key.layer) && frozen.Contains(lt[g.Key.layer]);
                 if (remembered.TryGetValue(row.Key, out string chosen)) { row.Target = chosen; row.Tick = true; row.Why = "your earlier choice"; }
+                else if (g.Key.kind == RevisionClouds.Kind && CloudLayer(templateSet) is string cloud && g.Key.space != "blocks")
+                { row.Target = cloud; row.Tick = true; row.Why = "revision clouds: the template's clouds layer"; }
                 else row.Why = "on " + g.Key.layer + ": you choose" + (g.Key.space == "blocks" ? " (inside blocks, 0 takes the layer of each insert: often on purpose)" : "");
                 // Layer 0 / Defpoints frozen in a viewport: its objects stay too (review finding).
                 if (row.FrozenInViewport) { row.Tick = false; row.Why = "frozen in a viewport: left as it is"; }
@@ -188,6 +190,31 @@ namespace C3DProTools.Features.Standards
                         if (tr.GetObject(a, OpenMode.ForRead) is AttributeReference ar) yield return (a, ar);
             }
         }
+        /// <summary>
+        /// The kind a group on layer 0 / Defpoints is listed under: the DXF name, except that a revision cloud (a plain polyline
+        /// to AutoCAD) is its own kind, so it can go to the clouds layer without moving other polylines (2026-11-28).
+        /// </summary>
+        internal static string KindOf(Entity e, ObjectId id)
+        {
+            if (e is Polyline p && p.NumberOfVertices >= 4)
+            {
+                try
+                {
+                    int n = p.NumberOfVertices;
+                    var x = new double[n]; var y = new double[n]; var b = new double[n];
+                    for (int i = 0; i < n; i++) { var pt = p.GetPoint2dAt(i); x[i] = pt.X; y[i] = pt.Y; b[i] = p.GetBulgeAt(i); }
+                    if (RevisionClouds.IsCloud(x, y, b, p.Closed)) return RevisionClouds.Kind;
+                }
+                catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
+            }
+            return id.ObjectClass.DxfName;
+        }
+
+        /// <summary>The template's layer for revision clouds (KSIA: Z-Zz_10_70_20-A-CloudsAndNotationsN2nil), or null.</summary>
+        static string CloudLayer(IEnumerable<string> template) =>
+            template.Where(t => t.IndexOf("CloudsAndNotation", StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(t => t.Length).FirstOrDefault()
+            ?? template.Where(t => t.IndexOf("Cloud", StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(t => t.Length).FirstOrDefault();
+
 
         private static bool IsZero(string layer) => layer == "0" || layer.Equals("Defpoints", StringComparison.OrdinalIgnoreCase);
 
@@ -310,8 +337,11 @@ namespace C3DProTools.Features.Standards
                                 .Concat(withBlocks && inBlockByLayer.TryGetValue(r.Layer, out var b) ? b : none);
                             foreach ((ObjectId id, string space) in ids)
                             {
-                                if (r.Kind != null && (!id.ObjectClass.DxfName.Equals(r.Kind, StringComparison.OrdinalIgnoreCase) || space != r.Space)) continue;
-                                ((Entity)one.GetObject(id, OpenMode.ForWrite)).Layer = toName;
+                                if (r.Kind != null && space != r.Space) continue;
+                                var moving = (Entity)one.GetObject(id, OpenMode.ForRead);
+                                if (r.Kind != null && !KindOf(moving, id).Equals(r.Kind, StringComparison.OrdinalIgnoreCase)) continue;
+                                moving.UpgradeOpen();
+                                moving.Layer = toName;
                                 n++;
                             }
                             if (wasLocked) from.IsLocked = true;

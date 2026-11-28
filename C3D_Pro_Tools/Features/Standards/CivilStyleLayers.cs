@@ -162,7 +162,10 @@ namespace C3DProTools.Features.Standards
 
         internal IReadOnlyList<string> Errors => _errors;
 
+        // Civil 3D's ways of saying a style has no such part: an empty link, a component that does not apply, or (IFC Tile 105
+        // copy, 2026-11-28: Basic.DataTextDisplayStyleModel of a table style) "not valid in the current state of the object".
         private static bool NoSuchPart(Exception ex) =>
+            ex is InvalidOperationException ||
             ex is Autodesk.AutoCAD.Runtime.Exception ae && (ae.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.NullObjectId ||
                 ae.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.NotApplicable || ae.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.InvalidInput);
 

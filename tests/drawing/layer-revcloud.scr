@@ -1,0 +1,16 @@
+(setvar "TILEMODE" 1)
+(setvar "CLAYER" "0")
+(command "_.PLINE" "2000000,2000000" "2000050,2000000" "2000050,2000030" "2000000,2000030" "_C")
+(command "_.REVCLOUD" "_O" (entlast) "_N")
+(setq cloud (entlast))
+(command "_.PLINE" "2000100,2000000" "2000150,2000000" "2000150,2000030" "")
+(setq plain (entlast))
+(entmake (list '(0 . "LWPOLYLINE") '(100 . "AcDbEntity") '(8 . "0") '(100 . "AcDbPolyline") '(90 . 4) '(70 . 1)
+  '(10 2000210.0 2000000.0) (cons 42 0.414214) '(10 2000200.0 2000010.0) (cons 42 0.414214) '(10 2000190.0 2000000.0) (cons 42 0.414214) '(10 2000200.0 1999990.0) (cons 42 0.414214)))
+(setq circ (entlast))
+C3DPROLAYERMGR
+Names
+(setq lc (cdr (assoc 8 (entget cloud))) lp (cdr (assoc 8 (entget plain))) lr (cdr (assoc 8 (entget circ))))
+(princ (strcat "\nREVCLOUD-LAYERS cloud=" lc " plain=" lp " circle=" lr))
+(if (and (wcmatch (strcase lc) "*CLOUDS*") (= lp "0") (= lr "0")) (princ (strcat "\nREVCLOUD-" "PASS")) (princ (strcat "\nREVCLOUD-" "FAIL")))
+(princ)
