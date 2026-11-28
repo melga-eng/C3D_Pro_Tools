@@ -815,9 +815,12 @@ namespace C3DProTools
                 StyleUi.Secondary("Set value…", (s, e) => SetValue()), StyleUi.Primary("Apply changes", (s, e) => ApplyEdits()), StyleUi.Secondary("Discard", (s, e) => { _edits.Clear(); FillTitle(); }));
             Control more = Bar(StyleUi.Secondary("Add revision…", (s, e) => AddRevision()), StyleUi.Secondary("Export register…", (s, e) => ExportRegister()),
                 StyleUi.Secondary("Import register…", (s, e) => ImportRegister()),
-                Hint("Edit cells like a spreadsheet; changes show yellow until applied. The register is a CSV that Excel opens and saves."));
+                Hint("Edit cells like a spreadsheet; changes show yellow until applied. Drag a column header to move the column. The register is a CSV that Excel opens and saves."));
             _gridTitle.SelectionMode = DataGridViewSelectionMode.CellSelect;
             _gridTitle.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+            // Drag a column header to move it (2026-11-28, match line left / right were in the wrong order); the order is kept.
+            _gridTitle.AllowUserToOrderColumns = true;
+            _gridTitle.ColumnDisplayIndexChanged += (s, e) => { if (!_filling) BeginInvoke((Action)TitleColumnsMoved); };
             _gridTitle.CellEndEdit += (s, e) => TitleCellEdited(e.RowIndex, e.ColumnIndex);
             _gridTitle.KeyDown += (s, e) => { if (e.Control && e.KeyCode == Keys.V) { PasteCells(); e.Handled = true; } };
             TrackSelection(_gridTitle);
@@ -850,6 +853,18 @@ namespace C3DProTools
                 _gridTitle.Rows.Add(row);
             }
             _filling = false;
+        }
+
+        /// <summary>Keeps the dragged column order as the title block field order; Layout stays first.</summary>
+        private void TitleColumnsMoved()
+        {
+            if (_filling || _gridTitle.Columns.Count == 0) return;
+            DataGridViewColumn layout = _gridTitle.Columns["layout"];
+            if (layout != null && layout.DisplayIndex != 0) { _filling = true; layout.DisplayIndex = 0; _filling = false; }
+            List<string> order = _gridTitle.Columns.Cast<DataGridViewColumn>().Where(c => c.Name != "layout").OrderBy(c => c.DisplayIndex).Select(c => c.Name).ToList();
+            if (order.SequenceEqual(P.TableTags)) return;
+            P.TableTags = order;
+            _s.Save();
         }
 
         private void TitleCellEdited(int r, int c)
@@ -894,14 +909,19 @@ namespace C3DProTools
         {
             if (_gridTitle.CurrentCell == null || !Clipboard.ContainsText()) return;
             string[] lines = Clipboard.GetText().Replace("\r", "").TrimEnd('\n').Split('\n');
-            int r0 = _gridTitle.CurrentCell.RowIndex, c0 = Math.Max(1, _gridTitle.CurrentCell.ColumnIndex);
+            // Columns in the order shown: after a column is dragged, ColumnIndex no longer matches what the user sees (review
+            // finding: pasting Left, Right would have filled Left, Up).
+            List<DataGridViewColumn> shown = _gridTitle.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible && c.Name != "layout").OrderBy(c => c.DisplayIndex).ToList();
+            int r0 = _gridTitle.CurrentCell.RowIndex;
+            int k0 = Math.Max(0, shown.FindIndex(c => c.Index == _gridTitle.CurrentCell.ColumnIndex));
             for (int i = 0; i < lines.Length && r0 + i < _gridTitle.Rows.Count; i++)
             {
                 string[] values = lines[i].Split('\t');
-                for (int j = 0; j < values.Length && c0 + j < _gridTitle.Columns.Count; j++)
+                for (int j = 0; j < values.Length && k0 + j < shown.Count; j++)
                 {
-                    DataGridViewCell cell = _gridTitle.Rows[r0 + i].Cells[c0 + j];
-                    if (!cell.ReadOnly && _gridTitle.Rows[r0 + i].Tag is SheetRecord s) Edit(s, _gridTitle.Columns[c0 + j].Name, values[j], cell);
+                    DataGridViewColumn col = shown[k0 + j];
+                    DataGridViewCell cell = _gridTitle.Rows[r0 + i].Cells[col.Index];
+                    if (!cell.ReadOnly && _gridTitle.Rows[r0 + i].Tag is SheetRecord s) Edit(s, col.Name, values[j], cell);
                 }
             }
         }
@@ -933,8 +953,16 @@ namespace C3DProTools
             {
                 CheckedListBox list = new CheckedListBox { CheckOnClick = true, Height = 380, Width = 360, IntegralHeight = false };
                 foreach (string t in P.TableTags.Where(tags.Contains).Concat(tags.Where(t => !P.TableTags.Contains(t)))) list.Items.Add(t, P.TableTags.Contains(t));
-                ToolUi.Wide(body, ToolUi.Note("The columns shown, in this order (ticked ones first)."));
+                void Move(int by)
+                {
+                    int i = list.SelectedIndex, j = i + by;
+                    if (i < 0 || j < 0 || j >= list.Items.Count) return;
+                    object item = list.Items[i]; bool on = list.GetItemChecked(i);
+                    list.Items.RemoveAt(i); list.Items.Insert(j, item); list.SetItemChecked(j, on); list.SelectedIndex = j;
+                }
+                ToolUi.Wide(body, ToolUi.Note("The columns shown, in this order. Select a field and move it up or down (or drag column headers in the table)."));
                 ToolUi.Wide(body, list);
+                ToolUi.Wide(body, ToolUi.Inline(StyleUi.Secondary("Move up", (s, e) => Move(-1)), StyleUi.Secondary("Move down", (s, e) => Move(1))));
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 P.TableTags = list.CheckedItems.Cast<string>().ToList();
                 _s.Save();
@@ -1219,8 +1247,8 @@ namespace C3DProTools
             ("Revision rows ({i} = row number)", nameof(SheetProfile.RevNoTag), "Number", null),
             ("Revision rows ({i} = row number)", nameof(SheetProfile.RevChkTag), "Checked", null),
             ("Revision rows ({i} = row number)", nameof(SheetProfile.RevAppTag), "Approved", null),
-            ("Match lines", nameof(SheetProfile.MatchRightTag), "Right tag", null),
             ("Match lines", nameof(SheetProfile.MatchLeftTag), "Left tag", null),
+            ("Match lines", nameof(SheetProfile.MatchRightTag), "Right tag", null),
             ("Match lines", nameof(SheetProfile.MatchUpTag), "Up tag", null),
             ("Match lines", nameof(SheetProfile.MatchDownTag), "Down tag", null),
             ("Match lines", nameof(SheetProfile.MatchTemplate), "Text", "{number} is the neighbour's drawing number."),
