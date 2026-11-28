@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace C3DProTools.Features.Standards
@@ -45,7 +46,7 @@ namespace C3DProTools.Features.Standards
             public string Why;
         }
 
-        public static Suggestion Suggest(string layer, ICollection<string> template, ICollection<string> drawingLayers)
+        public static Suggestion Suggest(string layer, ICollection<string> template, ICollection<string> drawingLayers, TemplateIndex meanings = null)
         {
             string inner = layer ?? "";
             MatchCollection bound = Bound.Matches(inner);
@@ -55,7 +56,7 @@ namespace C3DProTools.Features.Standards
             if (xref != null)
                 return new Suggestion { Layer = layer, Target = xref, Sure = true, Why = isBound ? "bound xref layer: XREF_ and its own name" : "XREF_ written twice: once" };
 
-            string target = MeaningMatch(inner, layer, template);
+            string target = MeaningMatch(inner, layer, meanings ?? new TemplateIndex(template));
             return new Suggestion
             {
                 Layer = layer,
@@ -66,7 +67,32 @@ namespace C3DProTools.Features.Standards
         }
 
         private static bool Contains(ICollection<string> layers, string name) =>
+            layers is HashSet<string> set && set.Comparer.Equals(StringComparer.OrdinalIgnoreCase) ? set.Contains(name) :
             layers != null && layers.Any(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
+
+        internal sealed class TemplateIndex
+        {
+            internal readonly List<(string name, HashSet<string> words, double weight)> Candidates = new();
+            internal TemplateIndex(IEnumerable<string> template)
+            {
+                foreach (string candidate in template ?? Array.Empty<string>())
+                {
+                    if (string.IsNullOrEmpty(candidate) || candidate == "0" || candidate.Equals("Defpoints", StringComparison.OrdinalIgnoreCase)) continue;
+                    Match form = Standard.Match(candidate);
+                    bool aia = !form.Success && Aia.IsMatch(candidate);
+                    string description = form.Success ? form.Groups["description"].Value : aia ? candidate.Substring(candidate.IndexOf('-') + 1) : candidate;
+                    HashSet<string> words = Tokens(description, aia);
+                    Candidates.Add((candidate, words, words.Sum(Weight)));
+                }
+            }
+        }
+
+        // LayerAudit replaces its cached name list when the template file changes. Cache only that stable list;
+        // callers with mutable collections get a fresh index and may explicitly reuse it for one scan.
+        private static readonly ConditionalWeakTable<List<string>, TemplateIndex> TemplateCache = new();
+        internal static TemplateIndex Prepare(ICollection<string> template) => template is List<string> list
+            ? TemplateCache.GetValue(list, names => new TemplateIndex(names)) : new TemplateIndex(template);
+        private static double Weight(string word) => word == "road" ? 0.25 : 1.0;
 
         private static HashSet<string> Tokens(string text, bool aia = false) => new HashSet<string>(Words.Matches(text)
             .Cast<Match>().Select(m => m.Value.ToLowerInvariant())
@@ -74,7 +100,7 @@ namespace C3DProTools.Features.Standards
             .Select(w => aia && w == "prop" ? "property" : Aliases.TryGetValue(w, out string meaning) ? meaning : w)
             .Where(w => w != "annotation"), StringComparer.Ordinal);
 
-        private static string MeaningMatch(string name, string original, ICollection<string> template)
+        private static string MeaningMatch(string name, string original, TemplateIndex template)
         {
             Match aia = Aia.Match(name);
             if (!aia.Success || template == null) return null;
@@ -82,21 +108,15 @@ namespace C3DProTools.Features.Standards
             if (source.Count == 0) return null;
             string best = null;
             double bestScore = 0.4;
-            foreach (string candidate in template)
+            double sourceWeight = source.Sum(Weight);
+            foreach ((string candidate, HashSet<string> words, double weight) in template.Candidates)
             {
-                if (string.IsNullOrEmpty(candidate) || candidate == "0" || candidate.Equals("Defpoints", StringComparison.OrdinalIgnoreCase) ||
-                    candidate.Equals(original, StringComparison.OrdinalIgnoreCase) || candidate.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
-                // Compare descriptions only: role, classification numbers and presentation are not meanings.
-                Match form = Standard.Match(candidate);
-                string description = form.Success ? form.Groups["description"].Value :
-                    Aia.IsMatch(candidate) ? candidate.Substring(candidate.IndexOf('-') + 1) : candidate;
-                HashSet<string> words = Tokens(description, aia: !form.Success && Aia.IsMatch(candidate));
+                if (candidate.Equals(original, StringComparison.OrdinalIgnoreCase) || candidate.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
                 int overlap = source.Count(words.Contains);
                 // At least half the source meanings must agree; generic annotation alone never scores.
                 if (overlap == 0 || overlap * 2 < source.Count) continue;
                 // ROAD is broad context; it must not outweigh a specific meaning such as corridor or centre.
-                double Weight(string word) => word == "road" ? 0.25 : 1.0;
-                double score = 2.0 * source.Where(words.Contains).Sum(Weight) / (source.Sum(Weight) + words.Sum(Weight));
+                double score = 2.0 * source.Where(words.Contains).Sum(Weight) / (sourceWeight + weight);
                 if (score > bestScore || best != null && score == bestScore && string.CompareOrdinal(candidate, best) < 0)
                 {
                     bestScore = score;

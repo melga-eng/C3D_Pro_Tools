@@ -76,20 +76,21 @@ namespace C3DProTools.Features.Standards
                     List<LayerMapRow> rows = DrawingStandards.ScanLayers(doc);
                     log.AppendLine(LayerMap.Apply(doc, rows.Where(r => r.Tick).ToList(), LayerMap.IncludeBlocks()));
                 }
-                facts = Read(doc);
+                if (mode != "Report") facts = Read(doc);
                 Dictionary<string, List<string>> alike = LayerManagerRules.LookAlikes(facts.Where(f => !f.IsXref).Select(f => f.Name));
                 log.AppendLine($"{facts.Count} layers: {facts.Count(f => f.Unused)} unused, {facts.Count(f => f.IsXref)} xref, {facts.Count(f => LayerManagerRules.Issues(f, alike).Count > 0)} with issues.");
                 foreach (LayerFacts f in facts.Where(f => !f.IsXref))
                 {
                     List<string> issues = LayerManagerRules.Issues(f, alike);
                     log.AppendLine($"  {f.Name}: model {f.Model}, sheets {f.Sheets}, blocks {f.InBlocks}{(f.Unused ? ", unused" : "")}, lw {f.LineWeight}" +
+                                   (f.CivilUse != null ? ", " + f.CivilUse : "") +
                                    (issues.Count > 0 ? "  [" + string.Join("; ", issues) + "]" : ""));
                 }
             }
             catch (System.Exception ex)
             {
                 C3DProLogger.Error("C3DPROLAYERMGR failed", ex);
-                log.AppendLine($"C3DPROLAYERMGR failed: {ex.Message}. Nothing was changed.");
+                log.AppendLine($"C3DPROLAYERMGR failed: {ex.Message}.");
             }
             doc.Editor.WriteMessage("\n" + RunReport.Write(log.ToString(), "C3DPROLAYERMGR", mode) + "\n");
         }
@@ -109,8 +110,9 @@ namespace C3DProTools.Features.Standards
             }
         }
 
-        internal static List<LayerFacts> Read(Transaction tr, Database db)
+        internal static List<LayerFacts> Read(Transaction tr, Database db, CivilStyleLayers civil = null)
         {
+            civil ??= CivilStyleLayers.Read(tr, db);
             var template = new HashSet<string>(LayerAudit.TemplateLayers(LayerAudit.TemplatePath()), StringComparer.OrdinalIgnoreCase);
             var model = new Dictionary<ObjectId, int>(); var sheets = new Dictionary<ObjectId, int>(); var blocks = new Dictionary<ObjectId, int>();
             var frozenIn = new Dictionary<ObjectId, int>();
@@ -150,7 +152,8 @@ namespace C3DProTools.Features.Standards
                 {
                     Name = l.Name, IsXref = l.IsDependent, IsCurrent = db.Clayer == id, IsOff = l.IsOff, IsFrozen = l.IsFrozen, IsLocked = l.IsLocked, Plot = l.IsPlottable,
                     Model = model.TryGetValue(id, out int m) ? m : 0, Sheets = sheets.TryGetValue(id, out int s) ? s : 0, InBlocks = blocks.TryGetValue(id, out int b) ? b : 0,
-                    FrozenInViewports = frozenIn.TryGetValue(id, out int fv) ? fv : 0, Unused = unused.Contains(id),
+                    FrozenInViewports = frozenIn.TryGetValue(id, out int fv) ? fv : 0, Unused = unused.Contains(id) && civil.Reason(l.Name) == null,
+                    CivilUse = civil.Reason(l.Name),
                     Color = l.Color.IsByAci ? l.Color.ColorIndex.ToString() : l.Color.ColorNameForDisplay, Linetype = linetype, LineWeight = (int)l.LineWeight,
                     Standard = LayerSuggest.IsStandard(l.Name, template),
                 });
@@ -166,25 +169,42 @@ namespace C3DProTools.Features.Standards
         internal static string Delete(Document doc, List<string> names)
         {
             var log = new StringBuilder();
-            int done = 0;
+            var erased = new List<string>();
             Change(doc, (tr, db) =>
             {
                 var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
-                foreach (string n in names)
+                CivilStyleLayers civil = CivilStyleLayers.Read(tr, db);
+                var candidates = new ObjectIdCollection();
+                var checkedLayers = new List<(ObjectId id, string name)>();
+                foreach (string n in names.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     if (!lt.Has(n)) continue;
                     ObjectId id = lt[n];
                     var l = (LayerTableRecord)tr.GetObject(id, OpenMode.ForRead);
-                    var one = new ObjectIdCollection { id };
-                    db.Purge(one);
-                    if (one.Count == 0 || l.IsDependent || id == db.Clayer || n == "0" || n.Equals("Defpoints", StringComparison.OrdinalIgnoreCase))
-                    { log.AppendLine($"  {n}: kept (in use)"); continue; }
+                    string why = civil.Reason(n) ?? (l.IsDependent ? "an xref's layer" : id == db.Clayer ? "the current layer" :
+                        n == "0" || n.Equals("Defpoints", StringComparison.OrdinalIgnoreCase) ? "AutoCAD's own layer" : null);
+                    if (why != null) { log.AppendLine($"  {n}: kept ({why})"); continue; }
+                    candidates.Add(id);
+                    checkedLayers.Add((id, n));
+                }
+                // One reference search for the whole batch, inside the write transaction.
+                db.Purge(candidates);
+                var purgeable = new HashSet<ObjectId>(candidates.Cast<ObjectId>());
+                foreach ((ObjectId id, string n) in checkedLayers)
+                {
+                    if (!purgeable.Contains(id))
+                    {
+                        log.AppendLine($"  {n}: kept (in use)");
+                        continue;
+                    }
+                    var l = (LayerTableRecord)tr.GetObject(id, OpenMode.ForRead);
                     l.UpgradeOpen();
                     l.Erase();
-                    done++;
+                    erased.Add(n);
+                    log.AppendLine($"  {n}: deleted");
                 }
             });
-            return $"Deleted {done} unused layer(s)." + Environment.NewLine + log;
+            return $"Deleted {erased.Count} unused layer(s)." + Environment.NewLine + log;
         }
 
         /// <summary>
