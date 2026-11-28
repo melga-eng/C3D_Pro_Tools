@@ -5,7 +5,12 @@ param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
     # acceptance (Codex's full check) or runtests (the Run Clash Tests window's run: -Networks '04 ICT;01 MV', or '*')
     [ValidateSet('acceptance','runtests','runwindow')][string]$Operation = 'acceptance',
-    [string]$Networks = '*'
+    [string]$Networks = '*',
+    # runtests: areas from NWC Organizer test names ('North;Central'), '*' = all
+    [string]$Areas = '*',
+    # Copy only the NWF and let it load the project's own model files (read only). For NWFs whose search sets name each
+    # model by its full path (NWC Organizer), which no longer match once the models are copied.
+    [switch]$ReadOriginalModels
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -14,6 +19,7 @@ $copy = Join-Path $run 'project'
 New-Item -ItemType Directory -Path $copy -Force | Out-Null
 $projectFull = (Resolve-Path -LiteralPath $Project).Path.TrimEnd('\')
 # No archive, old backup NWFs or builder assemblies are copied into the test project.
+if (-not $ReadOriginalModels) {
 Get-ChildItem -LiteralPath $projectFull -Recurse -File | Where-Object {
     $_.Extension -in '.nwc','.nwd' -and $_.FullName -notlike '*\_Archive\*' -and $_.FullName -notlike '*\00-Clash Matrix\*'
 } | ForEach-Object {
@@ -21,6 +27,7 @@ Get-ChildItem -LiteralPath $projectFull -Recurse -File | Where-Object {
     $dest = Join-Path $copy $relative
     New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
     Copy-Item -LiteralPath $_.FullName -Destination $dest
+}
 }
 Copy-Item -LiteralPath (Join-Path $projectFull $NwfName) -Destination (Join-Path $copy $NwfName)
 $data = Join-Path $copy '00-Clash Matrix'
@@ -33,7 +40,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Automation host build failed.' }
 $request = Join-Path $run 'request.xml'
 $xml = New-Object System.Xml.XmlDocument
 $root = $xml.CreateElement('Request'); [void]$xml.AppendChild($root)
-$root.SetAttribute('Operation', $Operation); $root.SetAttribute('Networks', $Networks); $root.SetAttribute('Project', $copy); $root.SetAttribute('RedirectSourceRoot', $projectFull)
+$root.SetAttribute('Operation', $Operation); $root.SetAttribute('Networks', $Networks); $root.SetAttribute('Areas', $Areas); $root.SetAttribute('Project', $copy); if (-not $ReadOriginalModels) { $root.SetAttribute('RedirectSourceRoot', $projectFull) }
 $xml.Save($request)
 $hostExe = Join-Path $repo "ClashMatrix.Automation\bin\$Configuration\net48\ClashMatrix.Automation.exe"
 $fixture = Join-Path $repo "tests\drawing\ClashMatrix\bin\$Configuration\net48\ClashMatrixFixture.dll"

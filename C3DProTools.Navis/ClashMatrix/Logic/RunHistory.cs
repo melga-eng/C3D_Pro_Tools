@@ -84,6 +84,27 @@ namespace C3DProTools.Navis.ClashMatrix
             int at = (name ?? "").IndexOf(" | ", StringComparison.Ordinal);
             return at > 0 ? name.Substring(0, at).Trim() : Other;
         }
+
+        public const string NoArea = "No area";
+        /// <summary>NWC Organizer ends each test name with its project area: "01 MV | B_MV vs LV [North]" is area "North".
+        /// A name without a trailing [..] is <see cref="NoArea"/> (tests set up from the Central clash matrix).</summary>
+        public static string AreaOf(string name)
+        {
+            string n = (name ?? "").TrimEnd();
+            int open = n.LastIndexOf(" [", StringComparison.Ordinal);
+            if (!n.EndsWith("]", StringComparison.Ordinal) || open < 0) return NoArea;
+            string area = n.Substring(open + 2, n.Length - open - 3).Trim();
+            // Letters only: the Central matrix's own "[CLR 300mm]" tag is a clearance, not an area.
+            return area.Length == 0 || !area.All(char.IsLetter) ? NoArea : area;
+        }
+
+        /// <summary>Areas in project order (North, Central, South), then any others, then <see cref="NoArea"/>.</summary>
+        public static List<string> AreasInOrder(IEnumerable<string> areas)
+        {
+            string[] known = { "North", "Central", "South" };
+            int Rank(string a) { int i = Array.FindIndex(known, k => k.Equals(a, StringComparison.OrdinalIgnoreCase)); return a == NoArea ? 99 : i >= 0 ? i : 50; }
+            return areas.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Rank).ThenBy(a => a, StringComparer.OrdinalIgnoreCase).ToList();
+        }
     }
     public sealed class MatrixRunOptions
     {
