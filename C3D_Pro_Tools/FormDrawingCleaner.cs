@@ -62,7 +62,20 @@ namespace C3DProTools
             cbDataRefs.SelectedIndex = 0;
             InitializeDefaultSavePath();
             ScanDrawingInventory();
+            // Batch Clean Up (2026-11-28): the same options on many drawings, each saved as a cleaned copy.
+            Button batch = new Button { Text = "Batch: many drawings…", Location = new System.Drawing.Point(20, btnExecute.Top), Size = new System.Drawing.Size(250, btnExecute.Height), Anchor = btnExecute.Anchor };
+            batch.Click += (s, e) => { using (var f = new FormCleanBatch(ToBatch(ReadOptions()))) f.ShowDialog(this); };
+            Controls.Add(batch);
         }
+
+        /// <summary>The ticked options as the batch takes them (network names are deleted in every drawing that has them).</summary>
+        private static CleanBatchOptions ToBatch(CleanupOptions o) => new CleanBatchOptions
+        {
+            Corridors = o.Corridors, Surfaces = o.Surfaces, Alignments = o.Alignments, CogoPoints = o.CogoPoints, FeatureLines = o.FeatureLines,
+            Parcels = o.Parcels, LabelsTables = o.LabelsTables, Annotations = o.Annotations, Blocks = o.Blocks, CadGeometry = o.CadGeometry,
+            Sheets = o.Sheets, DeepPurge = o.DeepPurge, Xrefs = o.Xrefs.ToString(), DataReferences = o.DataReferences.ToString(),
+            GravityNetworks = o.GravityNetworks.ToList(), PressureNetworks = o.PressureNetworks.ToList(),
+        };
 
         private void InitializeDefaultSavePath()
         {
