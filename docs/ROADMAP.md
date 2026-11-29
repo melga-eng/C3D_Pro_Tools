@@ -57,6 +57,8 @@ Tests always run on copies.
 
 ## After release 4 (2026-11-17)
 
+- Straighten routes (your request 2026-11-29): command `C3DPROSTRAIGHTEN`, select the manholes; ducts between them straight in plan (Z kept), structures between moved onto the line, alignments straightened (optional). Branch `feature/straighten-route`; drawing test passes on a Test.dwg copy; needs your try.
+
 - Clash Matrix (Navisworks, your request 2026-11-26): handoff R1–R6 implemented in the existing C3D Pro tab. Editable Excel matrix (32 sets / 162 tests), updates preserving review data, inspected Scan & Sync, model-name matching, health and run history/Excel report. Your clarification: no live replacement needed; Sync saves/backups/closes NWF, archives/replaces exports, then reopens. 300 mm provisional; original network-level flexibility rules retained. Branch `feature/clash-matrix`; **dev built, needs your try**. Debug build/MSIs and 1,209 unit tests pass. Native core, targeted Sync/window and edit-case checks pass on copies of `KSIA-Central Dry Networks-Clash Matrix.nwf`: ICT 27, MV hard/A 5, reviewed statuses/comments/groups retained across edits and save/reopen. Details/evidence: `docs/testing/clash-matrix-2026-11-26.md`. No production installation or live-session tests.
 
 - Navisworks Importer: pressure pipes import as pipes, Import as Pipe sticks (your report). Merged.

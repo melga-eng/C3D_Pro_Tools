@@ -1,0 +1,4 @@
+Branch: feature/straighten-route (from main 892cba5).
+Changed: new command C3DPROSTRAIGHTEN (StraightenRun.cs: select manholes or Names, Apply/Report/Alignments, alignments choice kept in the drawing); pure RouteStraighten.cs (share of run, ends keep distance from centre, ends beside a structure between keep theirs, alignment PI replacement from plain joints) with 14 unit tests.
+Checked: tests/drawing/straighten.scr on a Test.dwg copy passes (real MV route 0107-057-058, A and B moved; straighten, re-run no change, UNDO, alignments off, A+C with B between); build.ps1 Debug, 1422 unit tests.
+Not done: not tried by the user; no Network Editor page (user asked for a command); TOP/EG profiles are not re-fitted (Z left for the user's check); runs through a branch structure take the straightest pipe, not drawing-tested; Codex end review pending.
