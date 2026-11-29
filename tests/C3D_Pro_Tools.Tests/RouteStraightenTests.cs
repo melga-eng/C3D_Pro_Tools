@@ -153,5 +153,23 @@ namespace C3D_Pro_Tools.Tests
             List<P2> result = RouteStraighten.ReplaceRun(pis, stops, new P2(0, 0), new P2(60, 0), 5.0);
             Assert.Equal(new[] { new P2(-20, 0), new P2(0, 0), new P2(60, 0), new P2(80, 0) }, result);
         }
+        [Fact]
+        public void ACrossingAlignmentIsNotFollowed()
+        {
+            // Review: two pipes meeting at (15, 0); an unrelated north-south alignment through that joint.
+            List<RouteStop> stops = new List<RouteStop> { End(1, 0), End(15, 0), End(15, 0), End(29, 4) };
+            List<P2> crossing = new List<P2> { new P2(15, -20), new P2(15, 20) };
+            Assert.False(RouteStraighten.Follows(crossing, stops, 0.25));
+        }
+
+        [Fact]
+        public void OneJointTakesTheDirectionFromTheManholes()
+        {
+            // Review: one joint; the alignment runs from B's side to A's.
+            List<RouteStop> stops = new List<RouteStop> { End(1, 0), End(15, 0), End(15, 0), End(29, 4) };
+            List<P2> pis = new List<P2> { new P2(30, 0), new P2(0, 0) };
+            List<P2> result = RouteStraighten.ReplaceRun(pis, stops, new P2(0, 0), new P2(30, 4), 5.0);
+            Assert.Equal(new[] { new P2(30, 4), new P2(0, 0) }, result);
+        }
     }
 }

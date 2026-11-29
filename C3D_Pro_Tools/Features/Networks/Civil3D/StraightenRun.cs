@@ -34,9 +34,11 @@ namespace C3DProTools.Features.Networks.Civil3D
         /// <summary>An alignment follows a run when every joint of the run lies within this plan distance of it (m).</summary>
         public double AlignmentTolerance { get; set; } = 0.25;
         /// <summary>Alignment vertices within this distance of a manhole's centre are its old vertex and are replaced (m).</summary>
-        public double ManholeRadius { get; set; } = 5.0;
-        /// <summary>Pipe ends closer than this (m) count as joined when no structure joins them.</summary>
+        public double ManholeRadius { get; set; } = 10.0;
+        /// <summary>Pipe ends closer than this in plan (m) count as joined when no structure joins them...</summary>
         public double JointGap { get; set; } = 0.05;
+        /// <summary>...and no further apart in level than this (m): a level step from editing inverts, not another duct above.</summary>
+        public double JointStep { get; set; } = 0.25;
         /// <summary>A run whose points would all move less than this (m) is already straight and left alone.</summary>
         public double MinMove { get; set; } = 0.001;
         /// <summary>Only these runs (by <see cref="StraightenRunPlan.Key"/>); empty: every run found. Set by the window's preview.</summary>
@@ -182,7 +184,7 @@ namespace C3DProTools.Features.Networks.Civil3D
                     NetData net = nets[((Structure)tr.GetObject(a, OpenMode.ForRead)).NetworkId];
                     foreach ((PipeRec p, bool atStart) in PipesAt(net, a, null))
                     {
-                        StraightenRunPlan run = Walk(net, a, p, atStart, chosen, s.JointGap, out string deadEnd);
+                        StraightenRunPlan run = Walk(net, a, p, atStart, chosen, s.JointGap, s.JointStep, out string deadEnd);
                         if (run == null) continue;   // the pipe does not lead to another chosen manhole
                         if (keys.Add(run.Key)) runs.Add(run);
                     }
@@ -191,6 +193,12 @@ namespace C3DProTools.Features.Networks.Civil3D
                 foreach (var pair in runs.GroupBy(r => r.From.Handle.Value < r.To.Handle.Value ? (r.From, r.To) : (r.To, r.From)).Where(g => g.Count() > 1))
                     foreach (StraightenRunPlan r in pair) r.Problem = $"{pair.Count()} separate runs join these two manholes; straightening would lay them on one line";
 
+                // Runs that share a pipe or a structure between (through a junction nobody chose) would move the same parts twice.
+                foreach (StraightenRunPlan r in runs.Where(r => r.Problem == null))
+                {
+                    StraightenRunPlan other = runs.FirstOrDefault(o => o != r && (o.Legs.Any(l => r.Legs.Any(m => m.Pipe == l.Pipe)) || o.Between.Any(b => r.Between.Any(c => c.id == b.id))));
+                    if (other != null) r.Problem = $"it shares pipes or a structure with the run {other.Title}; choose the manhole at the junction too";
+                }
                 foreach (StraightenRunPlan r in runs)
                 {
                     NetData net = nets[r.Network];
@@ -344,7 +352,7 @@ namespace C3DProTools.Features.Networks.Civil3D
         /// plain joints (ends within the joint gap, no structure) and through structures that were not chosen (taking the
         /// straightest way on). Null when it ends anywhere else.
         /// </summary>
-        private static StraightenRunPlan Walk(NetData net, ObjectId a, PipeRec first, bool firstAtStart, HashSet<ObjectId> chosen, double gap, out string deadEnd)
+        private static StraightenRunPlan Walk(NetData net, ObjectId a, PipeRec first, bool firstAtStart, HashSet<ObjectId> chosen, double gap, double step, out string deadEnd)
         {
             deadEnd = null;
             StraightenRunPlan run = new StraightenRunPlan { From = a, FromName = net.Structures[a].Name, Network = net.Structures[a].Network, NetworkName = net.Name };
@@ -382,8 +390,8 @@ namespace C3DProTools.Features.Networks.Civil3D
                     foreach (PipeRec p in net.Pipes)
                     {
                         if (visited.Contains(p.Id)) continue;
-                        if (Plan(p.Start, farPoint) <= gap && net.StructureAt(p, true).IsNull) touching.Add((p, true));
-                        else if (Plan(p.End, farPoint) <= gap && net.StructureAt(p, false).IsNull) touching.Add((p, false));
+                        if (Joined(p.Start, farPoint, gap, step) && net.StructureAt(p, true).IsNull) touching.Add((p, true));
+                        else if (Joined(p.End, farPoint, gap, step) && net.StructureAt(p, false).IsNull) touching.Add((p, false));
                     }
                     next = Straightest(touching, arriving);
                 }
@@ -506,6 +514,7 @@ namespace C3DProTools.Features.Networks.Civil3D
         // ---------- Helpers ----------
 
         private static Point3d End(PipeRec p, bool start) => start ? p.Start : p.End;
+        private static bool Joined(Point3d a, Point3d b, double gap, double step) => Plan(a, b) <= gap && Math.Abs(a.Z - b.Z) <= step;
         private static P3 P(Point3d p) => new P3(p.X, p.Y, p.Z);
         private static Point3d Pt(P3 p) => new Point3d(p.X, p.Y, p.Z);
         private static double Plan(Point3d a, Point3d b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));

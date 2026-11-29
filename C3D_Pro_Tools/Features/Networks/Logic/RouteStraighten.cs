@@ -133,12 +133,41 @@ namespace C3DProTools.Features.Networks.Logic
         /// </summary>
         public static bool Follows(IReadOnlyList<P2> pis, IReadOnlyList<RouteStop> oldStops, double tolerance) => JointOffset(pis, oldStops) <= tolerance;
 
-        /// <summary>How far the run's joints are from the alignment at most; infinity when there is no joint or no alignment.</summary>
+        /// <summary>Largest angle (degrees) between the run and the alignment at a joint for the alignment to follow it.</summary>
+        public const double MaxJointAngle = 20.0;
+
+        /// <summary>
+        /// How far the run's joints are from the alignment at most; infinity when there is no joint, no alignment, or the
+        /// alignment crosses the run at a joint instead of running along it (more than <see cref="MaxJointAngle"/> apart).
+        /// </summary>
         public static double JointOffset(IReadOnlyList<P2> pis, IReadOnlyList<RouteStop> oldStops)
         {
             List<int> joints = PlainJoints(oldStops);
             if (pis == null || pis.Count < 2 || joints.Count == 0) return double.PositiveInfinity;
-            return joints.Max(i => Project(pis, P2.Of(oldStops[i].Point)).Offset);
+            double max = 0;
+            foreach (int i in joints)
+            {
+                PolylineHit hit = Project(pis, P2.Of(oldStops[i].Point));
+                P2 a = pis[hit.Segment], b = pis[hit.Segment + 1];
+                P3 back = Distinct(oldStops, i, -1), ahead = Distinct(oldStops, i, +1);
+                double rx = ahead.X - back.X, ry = ahead.Y - back.Y, ax = b.X - a.X, ay = b.Y - a.Y;
+                double rl = Math.Sqrt(rx * rx + ry * ry), al = Math.Sqrt(ax * ax + ay * ay);
+                if (rl > 1e-9 && al > 1e-9)
+                {
+                    double cos = Math.Abs(rx * ax + ry * ay) / (rl * al);
+                    if (cos < Math.Cos(MaxJointAngle * Math.PI / 180.0)) return double.PositiveInfinity;
+                }
+                max = Math.Max(max, hit.Offset);
+            }
+            return max;
+        }
+
+        // The nearest stop before (step -1) or after (+1) stop i that is not at the same place in plan; stop i itself at the run's end.
+        private static P3 Distinct(IReadOnlyList<RouteStop> stops, int i, int step)
+        {
+            for (int j = i + step; j >= 0 && j < stops.Count; j += step)
+                if (stops[j].Point.PlanDistanceTo(stops[i].Point) > 1e-6) return stops[j].Point;
+            return stops[i].Point;
         }
 
         /// <summary>The stops that are plain joints: not the run's ends, not a structure, not a pipe end at a structure between.</summary>
@@ -162,8 +191,11 @@ namespace C3DProTools.Features.Networks.Logic
             List<double> joints = new List<double>();
             foreach (int i in PlainJoints(oldStops)) joints.Add(Project(pis, P2.Of(oldStops[i].Point)).Station);
             if (joints.Count == 0) return pis.ToList();
-            // The alignment runs from A to B when the run's joints climb in station.
-            bool forward = joints[joints.Count - 1] >= joints[0];
+            // The alignment runs from A to B when the run's joints climb in station; with one joint (or joints at one station)
+            // the manhole centres tell.
+            bool forward = Math.Abs(joints[joints.Count - 1] - joints[0]) > 1e-6
+                ? joints[joints.Count - 1] > joints[0]
+                : Project(pis, centreB).Station >= Project(pis, centreA).Station;
             double lo = joints.Min(), hi = joints.Max();
             P2 low = forward ? centreA : centreB, high = forward ? centreB : centreA;
 
