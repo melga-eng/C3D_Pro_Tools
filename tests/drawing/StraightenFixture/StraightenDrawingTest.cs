@@ -170,6 +170,37 @@ public sealed class StraightenDrawingTest
     [CommandMethod("C3DPROSTRAIGHTENAPPLYAC", CommandFlags.Modal)]
     public void ApplyAc() => Guard("APPLY", () => Straighten(true, _a, _c));
 
+    // Your crash 2026-11-29: a duct attached to a structure that is not in its network's own structure list. C is copied (a
+    // clone is not in the list), the last B-C duct is moved from C to the copy, and A, B and the copy are straightened.
+    [CommandMethod("C3DPROSTRAIGHTENNONMEMBER", CommandFlags.Modal)]
+    public void NonMember() => Guard("NONMEMBER", () =>
+    {
+        Database db = Doc.Database;
+        ObjectId copy;
+        using (DocumentLock docLock = Doc.LockDocument())
+        using (Transaction tr = db.TransactionManager.StartTransaction())
+        {
+            Structure c = (Structure)tr.GetObject(_c, OpenMode.ForRead);
+            Network n = (Network)tr.GetObject(c.NetworkId, OpenMode.ForRead);
+            copy = C3DProTools.PartCopy.Structure(tr, n, ObjectId.Null, ObjectId.Null, c, c.Location, c.Rotation, out _);
+            Require(!n.GetStructureIds().Contains(copy), "the copy is in the network's list; the case is not reproduced");
+            Leg last = _bc[^1];
+            Pipe p = (Pipe)tr.GetObject(last.Id, OpenMode.ForWrite);
+            bool atStart = p.StartStructureId == _c;
+            Point3d s0 = p.StartPoint, e0 = p.EndPoint;
+            p.Disconnect(atStart ? ConnectorPositionType.Start : ConnectorPositionType.End);
+            try { p.ConnectToStructure(atStart ? ConnectorPositionType.Start : ConnectorPositionType.End, copy, false); } catch (Exception) { }
+            p.StartPoint = s0; p.EndPoint = e0;
+            Require((atStart ? p.StartStructureId : p.EndStructureId) == copy, "the duct could not be attached to the copy");
+            tr.Commit();
+        }
+        var set = new C3DProTools.Features.Networks.Civil3D.StraightenSettings { Structures = new[] { _a, _b, copy }.Select(i => i.Handle.ToString()).ToList() };
+        var result = C3DProTools.Features.Networks.Civil3D.StraightenOperation.Run(Doc, set, false);
+        Log(result.Text(Path.GetFileName(Doc.Name)));
+        Require(result.Runs.Count == 2, $"expected 2 runs through the copy, found {result.Runs.Count}");
+        Log("STRAIGHTEN-NONMEMBER-PASS");
+    });
+
     private static void Move(Database db, ObjectId id, Vector3d by)
     {
         using Transaction tr = db.TransactionManager.StartTransaction();
