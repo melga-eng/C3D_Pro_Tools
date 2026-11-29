@@ -122,6 +122,16 @@ public sealed class StraightenDrawingTest
         }
 
         // The user's move: A and B shifted (each its own transaction, as a MOVE is); the ducts connected to them follow.
+        // A 0.40 m level step at the first plain joint of A-B, as found in the user's drawing 008106 (CMH-98 - CMH-99).
+        using (Transaction tr = db.TransactionManager.StartTransaction())
+        {
+            Leg first = _ab[0];
+            Pipe p = (Pipe)tr.GetObject(first.Id, OpenMode.ForWrite);
+            bool farIsEnd = p.EndPoint.DistanceTo(first.Far) < 1e-6;
+            if (farIsEnd) p.EndPoint = p.EndPoint + new Vector3d(0, 0, 0.4); else p.StartPoint = p.StartPoint + new Vector3d(0, 0, 0.4);
+            tr.Commit();
+            Log("Level step of 0.40 m made at the first joint of A-B");
+        }
         Move(db, _a, new Vector3d(0, 3, 0));
         Move(db, _b, new Vector3d(2, -4, 0));
         using (Transaction tr = db.TransactionManager.StartTransaction())

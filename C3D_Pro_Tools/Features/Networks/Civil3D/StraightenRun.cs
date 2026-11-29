@@ -32,13 +32,18 @@ namespace C3DProTools.Features.Networks.Civil3D
         /// <summary>Also make the alignments the runs follow straight between the manholes.</summary>
         public bool StraightenAlignments { get; set; } = true;
         /// <summary>An alignment follows a run when every joint of the run lies within this plan distance of it (m).</summary>
-        public double AlignmentTolerance { get; set; } = 0.25;
+        public double AlignmentTolerance { get; set; } = 1.0;
         /// <summary>Alignment vertices within this distance of a manhole's centre are its old vertex and are replaced (m).</summary>
         public double ManholeRadius { get; set; } = 10.0;
         /// <summary>Pipe ends closer than this in plan (m) count as joined when no structure joins them...</summary>
         public double JointGap { get; set; } = 0.05;
         /// <summary>...and no further apart in level than this (m): a level step from editing inverts, not another duct above.</summary>
-        public double JointStep { get; set; } = 0.25;
+        public double JointStep { get; set; } = 1.5;
+        /// <summary>
+        /// How many structures that were not chosen a run may pass (each moved onto the line). More, and the run is left alone:
+        /// two chosen manholes far apart along a route must not pull every manhole between them onto one line.
+        /// </summary>
+        public int MaxBetween { get; set; } = 1;
         /// <summary>A run whose points would all move less than this (m) is already straight and left alone.</summary>
         public double MinMove { get; set; } = 0.001;
         /// <summary>Only these runs (by <see cref="StraightenRunPlan.Key"/>); empty: every run found. Set by the window's preview.</summary>
@@ -65,6 +70,8 @@ namespace C3DProTools.Features.Networks.Civil3D
         public List<(ObjectId id, string name, int stop)> Between = new List<(ObjectId, string, int)>();
         public double MaxMove;
         public List<string> Alignments = new List<string>();
+        /// <summary>The alignments this run follows (the closest within the tolerance).</summary>
+        public List<ObjectId> FollowedBy = new List<ObjectId>();
         /// <summary>Why the run is left alone; null when it can be straightened.</summary>
         public string Problem;
         public bool AlreadyStraight;
@@ -92,8 +99,9 @@ namespace C3DProTools.Features.Networks.Civil3D
                     : r.AlreadyStraight ? "already straight"
                     : $"would move {r.Legs.Count} pipe(s), up to {r.MaxMove:0.000} m");
                 b.AppendLine($"Run {r.Title}: {r.Legs.Count} pipe(s), {state}");
-                foreach (var (_, name, _) in r.Between) b.AppendLine($"  structure between: {name} (moved onto the line, Z kept)");
-                foreach (string a in r.Alignments) b.AppendLine($"  alignment: {a}");
+                // Not indented: the command line shows these too (it shows only unindented lines).
+                foreach (var (_, name, _) in r.Between) b.AppendLine($"- structure between: {name} (moved onto the line, Z kept)");
+                foreach (string a in r.Alignments) b.AppendLine($"- alignment: {a}");
             }
             foreach (string n in Notes) b.AppendLine(n);
             if (Applied)
@@ -211,18 +219,26 @@ namespace C3DProTools.Features.Networks.Civil3D
                     foreach ((PipeRec p, bool atStart) in PipesAt(net, a, null))
                     {
                         StraightenRunPlan run = Walk(net, a, p, atStart, chosen, s.JointGap, s.JointStep, out string deadEnd);
-                        if (run == null) continue;   // the pipe does not lead to another chosen manhole
+                        // The pipe does not lead to another chosen manhole. A run cut by a level step is named, the rest is normal.
+                        if (run == null) { if (deadEnd != null && deadEnd.Contains("level step")) result.Notes.Add($"From {net.Get(a).Name}: {deadEnd}"); continue; }
                         if (keys.Add(run.Key)) runs.Add(run);
                     }
                 }
+                // A run through more manholes than allowed that were not chosen is left alone (it would pull them all onto one line).
+                foreach (StraightenRunPlan r in runs.Where(r => r.Between.Count > s.MaxBetween))
+                    r.Problem = $"it passes {r.Between.Count} structures you did not choose ({string.Join(", ", r.Between.Take(6).Select(b => b.name))}{(r.Between.Count > 6 ? ", ..." : "")}); " +
+                                $"at most {s.MaxBetween} is moved onto the line. Choose the manholes between to straighten it";
+
                 // Two separate runs between the same two manholes would end up on the same line.
-                foreach (var pair in runs.GroupBy(r => r.From.Handle.Value < r.To.Handle.Value ? (r.From, r.To) : (r.To, r.From)).Where(g => g.Count() > 1))
+                List<StraightenRunPlan> valid = runs.Where(r => r.Problem == null).ToList();
+                foreach (var pair in valid.GroupBy(r => r.From.Handle.Value < r.To.Handle.Value ? (r.From, r.To) : (r.To, r.From)).Where(g => g.Count() > 1))
                     foreach (StraightenRunPlan r in pair) r.Problem = $"{pair.Count()} separate runs join these two manholes; straightening would lay them on one line";
 
                 // Runs that share a pipe or a structure between (through a junction nobody chose) would move the same parts twice.
-                foreach (StraightenRunPlan r in runs.Where(r => r.Problem == null))
+                valid = runs.Where(r => r.Problem == null).ToList();
+                foreach (StraightenRunPlan r in valid)
                 {
-                    StraightenRunPlan other = runs.FirstOrDefault(o => o != r && (o.Legs.Any(l => r.Legs.Any(m => m.Pipe == l.Pipe)) || o.Between.Any(b => r.Between.Any(c => c.id == b.id))));
+                    StraightenRunPlan other = valid.FirstOrDefault(o => o != r && (o.Legs.Any(l => r.Legs.Any(m => m.Pipe == l.Pipe)) || o.Between.Any(b => r.Between.Any(c => c.id == b.id))));
                     if (other != null) r.Problem = $"it shares pipes or a structure with the run {other.Title}; choose the manhole at the junction too";
                 }
                 foreach (StraightenRunPlan r in runs)
@@ -253,11 +269,18 @@ namespace C3DProTools.Features.Networks.Civil3D
                         alignments.Add((id, PisOf(al, out string skip), al.Name, skip));
                     }
                 foreach (StraightenRunPlan r in result.Runs.Where(r => r.CanApply))
-                    foreach ((ObjectId id, List<P2> pis, string name, string skip) in alignments)
+                {
+                    // Only the closest alignment (and any as close, within 5 cm): a parallel one a little further is not touched.
+                    var near = alignments.Where(a => a.pis != null).Select(a => (a.id, a.name, a.skip, off: RouteStraighten.JointOffset(a.pis, r.Stops)))
+                                         .Where(a => a.off <= s.AlignmentTolerance).ToList();
+                    if (near.Count == 0) continue;
+                    double best = near.Min(a => a.off);
+                    foreach (var a in near.Where(a => a.off <= best + 0.05))
                     {
-                        if (pis == null || !RouteStraighten.Follows(pis, r.Stops, s.AlignmentTolerance)) continue;
-                        r.Alignments.Add(skip == null ? $"{name} (made straight between the manholes)" : $"{name} (left as it is: {skip})");
+                        r.FollowedBy.Add(a.id);
+                        r.Alignments.Add(a.skip == null ? $"{a.name} (made straight between the manholes; joints up to {a.off:0.000} m off it)" : $"{a.name} (left as it is: {a.skip})");
                     }
+                }
                 foreach (StraightenRunPlan r in result.Runs.Where(r => r.CanApply && r.Alignments.Count == 0 && s.StraightenAlignments))
                 {
                     if (RouteStraighten.PlainJoints(r.Stops).Count == 0) { r.Alignments.Add("none: the run has no plain joint to tell which alignment it follows"); continue; }
@@ -312,7 +335,7 @@ namespace C3DProTools.Features.Networks.Civil3D
                 if (s.StraightenAlignments)
                     foreach ((ObjectId id, List<P2> pis, string name, string skip) in alignments.Where(a => a.pis != null && a.skip == null))
                     {
-                        List<StraightenRunPlan> along = result.Runs.Where(r => r.Outcome != null && r.Outcome.StartsWith("straightened") && RouteStraighten.Follows(pis, r.Stops, s.AlignmentTolerance)).ToList();
+                        List<StraightenRunPlan> along = result.Runs.Where(r => r.Outcome != null && r.Outcome.StartsWith("straightened") && r.FollowedBy.Contains(id)).ToList();
                         if (along.Count == 0) continue;
                         List<P2> now = pis;
                         foreach (StraightenRunPlan r in along)
@@ -421,7 +444,18 @@ namespace C3DProTools.Features.Networks.Civil3D
                     }
                     next = Straightest(touching, arriving);
                 }
-                if (next.pipe == null) { deadEnd = "dead end"; return null; }
+                if (next.pipe == null)
+                {
+                    deadEnd = "dead end";
+                    // A duct meeting this end in plan but at another level: say so, it is why the run stops here.
+                    PipeRec stepped = t.IsNull ? net.Pipes.FirstOrDefault(p => !visited.Contains(p.Id) && (Plan(p.Start, farPoint) <= gap || Plan(p.End, farPoint) <= gap)) : null;
+                    if (stepped != null)
+                    {
+                        double dz = Math.Abs((Plan(stepped.Start, farPoint) <= gap ? stepped.Start.Z : stepped.End.Z) - farPoint.Z);
+                        if (dz > step) deadEnd = $"the run stops where {cur.Name} meets {stepped.Name}: a {dz:0.00} m level step (more than {step:0.##} m), so they are not taken as joined";
+                    }
+                    return null;
+                }
                 cur = next.pipe;
                 nearIsStart = next.atStart;
                 run.Stops.Add(new RouteStop(P(End(cur, nearIsStart)), false));
