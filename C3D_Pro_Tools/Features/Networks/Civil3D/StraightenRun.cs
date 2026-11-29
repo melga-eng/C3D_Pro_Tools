@@ -131,6 +131,32 @@ namespace C3DProTools.Features.Networks.Civil3D
             public string Name;
             public List<PipeRec> Pipes = new List<PipeRec>();
             public Dictionary<ObjectId, StructRec> Structures = new Dictionary<ObjectId, StructRec>();
+            /// <summary>The read transaction, for structures a pipe is attached to that are not in the network's own list.</summary>
+            public Transaction Tr;
+
+            /// <summary>
+            /// The structure, read once. A pipe can be attached to a structure missing from its network's own structure list
+            /// (cloned or imported parts); it is read on demand. Null when the id is not a live structure.
+            /// </summary>
+            public StructRec Get(ObjectId id)
+            {
+                if (id.IsNull) return null;
+                if (Structures.TryGetValue(id, out StructRec rec)) return rec;
+                rec = null;
+                try
+                {
+                    if (Tr != null && id.IsValid && !id.IsErased && Tr.GetObject(id, OpenMode.ForRead) is Structure st) rec = Rec(st);
+                }
+                catch (System.Exception ex) when (ex is Autodesk.AutoCAD.Runtime.Exception || ex is ObjectDisposedException || ex is InvalidOperationException) { }
+                Structures[id] = rec;
+                return rec;
+            }
+
+            public static StructRec Rec(Structure st) => new StructRec
+            {
+                Id = st.ObjectId, Network = st.NetworkId, Name = st.Name, Location = st.Location, Footprint = StructureFootprint.Of(st),
+                Reference = st.IsReferenceObject || st.IsReferenceSubObject
+            };
 
             /// <summary>The structure a pipe end is at: the one it is attached to, else one whose footprint holds the end.</summary>
             private readonly Dictionary<(ObjectId, bool), ObjectId> _at = new Dictionary<(ObjectId, bool), ObjectId>();
@@ -144,13 +170,13 @@ namespace C3DProTools.Features.Networks.Civil3D
             private ObjectId Find(PipeRec p, bool atStart)
             {
                 ObjectId attached = atStart ? p.StartStructure : p.EndStructure;
-                if (!attached.IsNull) return attached;
+                if (Get(attached) != null) return attached;
                 Point3d end = atStart ? p.Start : p.End;
                 StructRec best = null;
                 double bestD = double.MaxValue;
                 foreach (StructRec s in Structures.Values)
                 {
-                    if (s.Footprint == null || !s.Footprint.Contains(end)) continue;
+                    if (s == null || s.Footprint == null || !s.Footprint.Contains(end)) continue;
                     double d = Plan(s.Location, end);
                     if (d < bestD) { bestD = d; best = s; }
                 }
@@ -203,10 +229,10 @@ namespace C3DProTools.Features.Networks.Civil3D
                 {
                     NetData net = nets[r.Network];
                     if (r.Problem == null && net.Pipes.Any(p => p.Curved && r.Legs.Any(l => l.Pipe == p.Id))) r.Problem = "the run has a curved pipe";
-                    if (r.Problem == null && (net.Pipes.Any(p => p.Reference && r.Legs.Any(l => l.Pipe == p.Id)) || net.Structures[r.From].Reference))
+                    if (r.Problem == null && (net.Pipes.Any(p => p.Reference && r.Legs.Any(l => l.Pipe == p.Id)) || net.Get(r.From).Reference))
                         r.Problem = "it comes from a data shortcut; change it in its source drawing";
                     if (r.Problem != null) continue;
-                    P3 ca = P(net.Structures[r.From].Location), cb = P(net.Structures[r.To].Location);
+                    P3 ca = P(net.Get(r.From).Location), cb = P(net.Get(r.To).Location);
                     r.NewStops = RouteStraighten.Straighten(ca, cb, r.Stops, out string problem);
                     if (r.NewStops == null) { r.Problem = problem; continue; }
                     // A structure on the run goes to its own point on the line (its centre stop).
@@ -292,7 +318,7 @@ namespace C3DProTools.Features.Networks.Civil3D
                         foreach (StraightenRunPlan r in along)
                         {
                             NetData net = nets[r.Network];
-                            now = RouteStraighten.ReplaceRun(now, r.Stops, P2.Of(P(net.Structures[r.From].Location)), P2.Of(P(net.Structures[r.To].Location)), s.ManholeRadius);
+                            now = RouteStraighten.ReplaceRun(now, r.Stops, P2.Of(P(net.Get(r.From).Location)), P2.Of(P(net.Get(r.To).Location)), s.ManholeRadius);
                         }
                         using (Transaction one = db.TransactionManager.StartTransaction())
                         {
@@ -322,10 +348,10 @@ namespace C3DProTools.Features.Networks.Civil3D
         private static NetData ReadNetwork(Transaction tr, ObjectId netId)
         {
             Network n = (Network)tr.GetObject(netId, OpenMode.ForRead);
-            NetData d = new NetData { Name = n.Name };
+            NetData d = new NetData { Name = n.Name, Tr = tr };
             foreach (ObjectId id in n.GetStructureIds().Live())
                 if (tr.GetObject(id, OpenMode.ForRead) is Structure st)
-                    d.Structures[id] = new StructRec { Id = id, Network = netId, Name = st.Name, Location = st.Location, Footprint = StructureFootprint.Of(st), Reference = st.IsReferenceObject || st.IsReferenceSubObject };
+                    d.Structures[id] = NetData.Rec(st);
             foreach (ObjectId id in n.GetPipeIds().Live())
                 if (tr.GetObject(id, OpenMode.ForRead) is Pipe p)
                     d.Pipes.Add(new PipeRec
@@ -355,7 +381,7 @@ namespace C3DProTools.Features.Networks.Civil3D
         private static StraightenRunPlan Walk(NetData net, ObjectId a, PipeRec first, bool firstAtStart, HashSet<ObjectId> chosen, double gap, double step, out string deadEnd)
         {
             deadEnd = null;
-            StraightenRunPlan run = new StraightenRunPlan { From = a, FromName = net.Structures[a].Name, Network = net.Structures[a].Network, NetworkName = net.Name };
+            StraightenRunPlan run = new StraightenRunPlan { From = a, FromName = net.Get(a).Name, Network = net.Get(a).Network, NetworkName = net.Name };
             HashSet<ObjectId> visited = new HashSet<ObjectId>();
             PipeRec cur = first;
             bool nearIsStart = firstAtStart;
@@ -379,9 +405,9 @@ namespace C3DProTools.Features.Networks.Civil3D
                 if (!t.IsNull)
                 {
                     if (t == a) { deadEnd = "loop"; return null; }
-                    if (chosen.Contains(t)) { run.To = t; run.ToName = net.Structures[t].Name; return run; }
-                    run.Stops.Add(new RouteStop(P(net.Structures[t].Location), true));
-                    run.Between.Add((t, net.Structures[t].Name, run.Stops.Count - 1));
+                    if (chosen.Contains(t)) { run.To = t; run.ToName = net.Get(t).Name; return run; }
+                    run.Stops.Add(new RouteStop(P(net.Get(t).Location), true));
+                    run.Between.Add((t, net.Get(t).Name, run.Stops.Count - 1));
                     next = Straightest(PipesAt(net, t, visited), arriving);
                 }
                 else
