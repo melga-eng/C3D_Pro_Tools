@@ -231,6 +231,27 @@ public sealed class ClashMatrixTests : IDisposable
     public void A_tests_area_comes_from_its_name(string name, string area) =>
         Assert.Equal(area, TestNames.AreaOf(name));
 
+    // Latest / IFC models (2026-11-30): an [IFC] copy sits before the area tag, so the area and network still read the same.
+    [Fact]
+    public void An_ifc_copy_keeps_its_network_and_area()
+    {
+        const string n = "01 MV | B_MV vs PR-AGL Secondary [CLR 300mm] [IFC] [Central]";
+        Assert.True(TestNames.IsIfc(n));
+        Assert.Equal("Central", TestNames.AreaOf(n));
+        Assert.Equal("01 MV", TestNames.NetworkOf(n));
+        Assert.False(TestNames.IsIfc("01 MV | B_MV vs PR-AGL Secondary [Central]"));
+    }
+
+    [Fact]
+    public void Latest_runs_no_ifc_copy_and_ifc_swaps_only_the_copied_tests()
+    {
+        var names = new[] { "01 MV | B_MV vs PR-AGL Secondary [Central]", "01 MV | B_MV vs PR-AGL Secondary [IFC] [Central]",
+                            "01 MV | B_MV vs LV [Central]", "01 MV | B_MV vs PR-AGL Secondary [North]" };
+        Assert.Equal(new[] { names[0], names[2], names[3] }, TestNames.ForModels(names, s => s, ifc: false));
+        // IFC: the copy replaces its latest test; tests without a copy (no JCB model) run as they are.
+        Assert.Equal(new[] { names[1], names[2], names[3] }, TestNames.ForModels(names, s => s, ifc: true));
+    }
+
     [Fact]
     public void Areas_are_listed_north_central_south_then_no_area() =>
         Assert.Equal(new[] { "North", "Central", "South", "Other", "No area" },
