@@ -34,6 +34,46 @@ namespace C3DProTools.Navis
         public HashSet<string> Statuses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "New", "Active", "Reviewed" };
     }
 
+    /// <summary>One row of "Review and send" (2026-11-30, your request for more selection and filtering): a group or a single clash.</summary>
+    public sealed class ReviewRow
+    {
+        public string Name = "";
+        public bool Group;
+        public string Status = "";                 // one status, or "mixed"
+        public HashSet<string> Statuses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public int Clashes;
+        public string MainElement = "";            // the main side's element(s), base names
+        public string OtherModel = "";             // the other side's model file(s)
+        public string OtherLayer = "";             // the other side's layer(s)
+        public double DepthMm;                     // deepest penetration (0 when nothing penetrates, e.g. clearance)
+        public double E, N;                        // centre of the clash points, model coordinates in metres
+        public List<string> OtherModels = new List<string>();
+    }
+
+    /// <summary>What the review list shows: every condition must hold.</summary>
+    public sealed class ReviewFilter
+    {
+        public string Text = "";                   // words, as the test search: "storm -fcc", "B_*"
+        public HashSet<string> Statuses;           // null: any
+        public string OtherModel = "";             // "" any; else one model file
+        public int MinClashes;
+        public double MinDepthMm;
+
+        public bool Matches(ReviewRow r) =>
+            (Statuses == null || r.Statuses.Overlaps(Statuses)) &&
+            (OtherModel.Length == 0 || r.OtherModels.Contains(OtherModel, StringComparer.OrdinalIgnoreCase)) &&
+            r.Clashes >= MinClashes && r.DepthMm >= MinDepthMm &&
+            (string.IsNullOrWhiteSpace(Text) || C3DProTools.Shared.WordSearch.Matches(string.Join(" ", r.Name, r.Status, r.MainElement, r.OtherModel, string.Join(" ", r.OtherModels), r.OtherLayer), Text));
+
+        /// <summary>A model file name as the list shows it: "AF00020136002D-C00002-JCB-ZZ-MOD-EL-XX-048492-N3.nwc" is "JCB 048492-N3";
+        /// a name without the KSIA pattern is kept.</summary>
+        public static string ShortModel(string file)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(file ?? "", @"-([A-Z]{3})-[A-Z]{2}-MOD-[A-Z]{2}-[A-Z]{2}-(.+?)(\.\w+)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value.ToUpperInvariant() + " " + m.Groups[2].Value : file ?? "";
+        }
+    }
+
     /// <summary>
     /// Clash grouping (your rules, 2026-11-22): two clashes belong together when they have the same status, their main-side
     /// elements are the same or connected (touching within the gap, through other main-side elements too), and every clash

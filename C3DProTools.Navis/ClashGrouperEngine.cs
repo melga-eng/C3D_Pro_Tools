@@ -209,6 +209,90 @@ namespace C3DProTools.Navis
             return e;
         }
 
+        /// <summary>
+        /// The review list (2026-11-30): each group or single clash with its other side's model and layer, the main side's
+        /// element, the deepest penetration and where it is, so the list can be filtered and sorted.
+        /// </summary>
+        public static List<ReviewRow> ReviewRows(Document doc, ClashTest test, bool item1Main)
+        {
+            double toMetres = NavisExtractor.ToMetres(doc.Units);
+            var rows = new List<ReviewRow>();
+            var modelOf = new Dictionary<ModelItem, string>();
+            var layerOf = new Dictionary<ModelItem, string>();
+            string Model(ModelItem i)
+            {
+                if (modelOf.TryGetValue(i, out string m)) return m;
+                ModelItem root = i; while (root.Parent != null) root = root.Parent;
+                return modelOf[i] = root.DisplayName ?? "";
+            }
+            string Layer(ModelItem i)
+            {
+                if (layerOf.TryGetValue(i, out string l)) return l;
+                return layerOf[i] = i.AncestorsAndSelf.FirstOrDefault(a => a.IsLayer)?.DisplayName ?? "";
+            }
+            static string Few(IEnumerable<string> names)
+            {
+                var list = names.Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                return list.Count == 0 ? "" : string.Join(", ", list.Take(2)) + (list.Count > 2 ? $" +{list.Count - 2}" : "");
+            }
+            foreach (SavedItem s in test.Children)
+            {
+                List<ClashResult> rs = s is GroupItem g ? g.Children.OfType<ClashResult>().ToList() : s is ClashResult r ? new List<ClashResult> { r } : new List<ClashResult>();
+                if (rs.Count == 0) continue;
+                var others = rs.Select(c => item1Main ? c.Item2 : c.Item1).Where(i => i != null).ToList();
+                var row = new ReviewRow
+                {
+                    Name = s.DisplayName, Group = s is GroupItem, Clashes = rs.Count,
+                    MainElement = Few(rs.Select(c => item1Main ? c.Item1 : c.Item2).Where(i => i != null).Select(i => ClashGrouping.BaseName(i.DisplayName))),
+                    OtherModels = others.Select(Model).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                    OtherLayer = Few(others.Select(Layer)),
+                    DepthMm = Math.Max(0, -rs.Min(c => c.Distance)) * toMetres * 1000,
+                    E = rs.Average(c => c.Center.X) * toMetres, N = rs.Average(c => c.Center.Y) * toMetres,
+                };
+                foreach (ClashResult c in rs) row.Statuses.Add(c.Status.ToString());
+                row.Status = row.Statuses.Count == 1 ? row.Statuses.First() : "mixed";
+                row.OtherModel = Few(row.OtherModels.Select(ReviewFilter.ShortModel));
+                rows.Add(row);
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// Click to look (2026-11-30): selects the row's items, colours the main side red and the other side green (temporary,
+        /// as Clash Detective does) and zooms to them. <paramref name="isolate"/> also hides everything else.
+        /// </summary>
+        public static int Show(Document doc, ClashTest test, string name, bool item1Main, bool isolate)
+        {
+            var main = Items(test, new[] { name }, item1Main, !item1Main);
+            var other = Items(test, new[] { name }, !item1Main, item1Main);
+            var both = new ModelItemCollection(); both.AddRange(main); both.AddRange(other);
+            doc.Models.ResetAllTemporaryMaterials();
+            if (main.Count > 0) doc.Models.OverrideTemporaryColor(main, Autodesk.Navisworks.Api.Color.Red);
+            if (other.Count > 0) doc.Models.OverrideTemporaryColor(other, Autodesk.Navisworks.Api.Color.Green);
+            if (isolate) Isolate(doc, both);
+            doc.CurrentSelection.CopyFrom(both);
+            try { Autodesk.Navisworks.Api.ComApi.ComApiBridge.State.ZoomInCurViewOnCurSel(); } catch (Exception ex) { C3DProLogger.Warn("Clash Grouper: zoom failed", ex); }
+            return both.Count;
+        }
+
+        /// <summary>Hides everything but these items (their ancestors and descendants stay), as Navisworks' Hide Unselected.</summary>
+        private static void Isolate(Document doc, ModelItemCollection keep)
+        {
+            doc.Models.ResetAllHidden();
+            var onPath = new HashSet<ModelItem>(keep.SelectMany(i => i.AncestorsAndSelf));
+            var chosen = new HashSet<ModelItem>(keep);
+            var hide = new ModelItemCollection();
+            foreach (ModelItem a in onPath)
+                if (!chosen.Contains(a))
+                    foreach (ModelItem c in a.Children) if (!onPath.Contains(c)) hide.Add(c);
+            foreach (Model m in doc.Models)
+                if (m.RootItem != null && m.RootItem.Parent == null && !onPath.Contains(m.RootItem)) hide.Add(m.RootItem);
+            if (hide.Count > 0) doc.Models.SetHidden(hide, true);
+        }
+
+        /// <summary>Shows everything again and takes the review colours off.</summary>
+        public static void ShowAll(Document doc) { doc.Models.ResetAllHidden(); doc.Models.ResetAllTemporaryMaterials(); }
+
         /// <summary>The items of the groups (and single clashes) chosen: item 1, item 2 or both.</summary>
         public static ModelItemCollection Items(ClashTest test, IEnumerable<string> groupNames, bool item1, bool item2)
         {
