@@ -534,6 +534,52 @@ namespace C3DProTools.Navis.ClashMatrix
             return rows;
         }
 
+        /// <summary>
+        /// Model check (2026-11-30): copies of <paramref name="templates"/> (a network's tests) with the chosen models on side A.
+        /// Side B stays as in the template (everything that network is tested against), without the chosen models themselves.
+        /// Earlier check tests are removed first. Returns the new tests' ids, in the templates' order.
+        /// </summary>
+        public static List<Guid> AddCheck(Document doc, IList<ModelItem> roots, string label, IEnumerable<ClashTest> templates)
+        {
+            RemoveCheck(doc);
+            var data = doc.GetClash().TestsData;
+            var chosen = new HashSet<ModelItem>(roots);
+            bool Mine(ModelItem i) => i.AncestorsAndSelf.Any(chosen.Contains);
+            var a = new ModelItemCollection(); a.AddRange(roots);
+            var ids = new List<Guid>();
+            foreach (ClashTest t in templates.ToList())
+            {
+                var copy = (ClashTest)t.CreateCopy();
+                copy.Children.Clear();
+                copy.Guid = Guid.NewGuid();   // a copy keeps its template's id, which Navisworks refuses twice (background test)
+                copy.DisplayName = ModelCheck.Name(t.DisplayName, label);
+                copy.SelectionA.Selection.CopyFrom(new Selection(a));
+                ModelItemCollection b = t.SelectionB.Selection.GetSelectedItems(doc);
+                if (b.Any(Mine))
+                {
+                    var keep = new ModelItemCollection(); keep.AddRange(b.Where(i => !Mine(i)));
+                    if (keep.Count == 0) continue;   // the other side was only the chosen models
+                    copy.SelectionB.Selection.CopyFrom(new Selection(keep));
+                }
+                data.TestsAddCopy(copy);
+                ids.Add(data.Tests[data.Tests.Count - 1].Guid);
+            }
+            return ids;
+        }
+
+        /// <summary>Removes the model check's tests (and their results). Appended model files stay in the model.</summary>
+        public static int RemoveCheck(Document doc)
+        {
+            var data = doc.GetClash().TestsData;
+            var old = AllTests(doc).Where(t => ModelCheck.IsCheck(t.DisplayName)).ToList();
+            foreach (ClashTest t in old) data.TestsRemove(t);
+            return old.Count;
+        }
+
+        /// <summary>The model files in the NWF (top-level models), by file name.</summary>
+        public static List<Model> TopModels(Document doc) => doc.Models.Where(m => m.RootItem != null && m.RootItem.Parent == null)
+            .OrderBy(m => Path.GetFileName(m.FileName ?? ""), StringComparer.OrdinalIgnoreCase).ToList();
+
         public static IEnumerable<ClashResult> Results(GroupItem group)
         {
             foreach (SavedItem item in group.Children)

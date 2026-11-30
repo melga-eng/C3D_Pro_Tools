@@ -175,7 +175,7 @@ namespace C3DProTools.Navis.ClashMatrix
             TableLayoutPanel card = Card("1", "Choose and run", "Tick the networks you changed. Each network runs its tests against everything else.", new Padding(12, 12, 6, 6), out TableLayoutPanel t);
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 9; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < 10; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 4) };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -201,7 +201,14 @@ namespace C3DProTools.Navis.ClashMatrix
             _run = new Button { Text = "Run tests", AutoSize = true, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(16, 6, 16, 6), Margin = new Padding(0, 10, 0, 0), Font = new Font("Segoe UI Semibold", 10.5f) };
             _run.FlatAppearance.BorderSize = 0;
             _run.Click += (s, e) => RunChosen();
-            t.Controls.Add(_run);
+            // Model check (2026-11-30): chosen models through a network's tests, beside Run.
+            var check = new Button { Text = "Check models…", AutoSize = true, BackColor = Color.White, ForeColor = Accent, FlatStyle = FlatStyle.Flat, Padding = new Padding(4, 7, 4, 7), Margin = new Padding(8, 10, 0, 0), Font = new Font("Segoe UI Semibold", 9f) };
+            check.FlatAppearance.BorderColor = Accent;
+            check.Click += (s, e) => CheckModels();
+            _tip.SetToolTip(check, "Tick models in this NWF (or add a file from anywhere) and run them through a network's tests, against everything it is tested against.");
+            t.Controls.Add(Row(_run, check));
+            _removeCheck = Link("Remove the model check", RemoveCheck, new Padding(0, 8, 0, 0));
+            t.Controls.Add(_removeCheck);   // shown only while the model has check tests
             t.Controls.Add(Link("Set up the tests from the clash matrix (once per model)…", SetUp, new Padding(0, 16, 0, 0)));
             return card;
         }
@@ -320,6 +327,7 @@ namespace C3DProTools.Navis.ClashMatrix
             FillAreas();
             bool anyIfc = _tests.Any(t => TestNames.IsIfc(t.DisplayName));
             _modelsRow.Visible = anyIfc;
+            if (_removeCheck != null) _removeCheck.Visible = _tests.Any(t => ModelCheck.IsCheck(t.DisplayName));
             ShowCount();
             ShowMissing();
             if (say) Say(_tests.Count == 0
@@ -355,9 +363,11 @@ namespace C3DProTools.Navis.ClashMatrix
         private bool AreaChosen(ClashTest t) => !_areas.Visible ||
             _areas.Controls.OfType<CheckBox>().Any(c => c.Checked && c.Text.Equals(TestNames.AreaOf(t.DisplayName), StringComparison.OrdinalIgnoreCase));
 
-        private List<ClashTest> Chosen()
+        private List<ClashTest> Chosen() => Pick(new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase));
+
+        /// <summary>The tests of these networks for the ticked areas, test types and models choice.</summary>
+        private List<ClashTest> Pick(HashSet<string> nets)
         {
-            var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
             var picked = _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType != ClashTestType.Duplicate &&
                                            (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked));
             return TestNames.ForModels(picked, t => t.DisplayName, IfcChosen);
@@ -390,6 +400,50 @@ namespace C3DProTools.Navis.ClashMatrix
             Fill(false);   // the model may have changed since the window was filled (review finding): choose from the active one
             List<ClashTest> chosen = Chosen();
             if (chosen.Count == 0) { Say(_areas.Visible ? "Tick at least one network, one area and one test type." : "Tick at least one network and one test type.", true); return; }
+            RunList(chosen);
+        }
+
+        private string _lastCheckNetwork = "";
+        private LinkLabel _removeCheck;
+
+        /// <summary>
+        /// Model check (2026-11-30, your request): the ticked models go through one network's tests (for the ticked areas, test
+        /// types and Latest / IFC choice) against everything that network is tested against, then run at once.
+        /// </summary>
+        private void CheckModels()
+        {
+            if (_busy) return;
+            Fill(false);
+            var networks = _tests.Select(t => TestNames.NetworkOf(t.DisplayName)).Where(n => n != TestNames.Other && n != ModelCheck.Network)
+                                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+            if (networks.Count == 0) { Say("This model has no network tests to copy. Set up the tests first (link at the bottom left), or create the NWF in NWC Organizer.", true); return; }
+            using (var pick = new FormModelCheck(Doc, networks, _lastCheckNetwork))
+            {
+                if (pick.ShowDialog(this) != DialogResult.OK) { Fill(false); return; }
+                _lastCheckNetwork = pick.NetworkName;
+                var templates = Pick(new HashSet<string>(new[] { pick.NetworkName }, StringComparer.OrdinalIgnoreCase));
+                if (templates.Count == 0) { Fill(false); Say($"{pick.NetworkName} has no tests for the ticked areas and test types. Tick them on the left, then Check models again.", true); return; }
+                string label = ModelCheck.Label(pick.Chosen.Select(m => m.FileName));
+                List<Guid> ids;
+                try { ids = MatrixEngine.AddCheck(Doc, pick.Chosen.Select(m => m.RootItem).ToList(), label, templates); }
+                catch (Exception ex) { C3DProLogger.Error("Run Clash Tests: model check failed", ex); Say("The check could not be set up: " + ex.Message, true); return; }
+                Fill(false);
+                for (int i = 0; i < _networks.Items.Count; i++) _networks.SetItemChecked(i, ((NetworkItem)_networks.Items[i]).Name == ModelCheck.Network);
+                RunList(_tests.Where(t => ids.Contains(t.Guid)).ToList(), $"Checked {label} like {pick.NetworkName}: ");
+            }
+        }
+
+        private void RemoveCheck()
+        {
+            if (_busy) return;
+            int n = MatrixEngine.RemoveCheck(Doc);
+            Fill(false);
+            Say(n == 0 ? "There is no model check in this model." : $"Removed the {n} check test(s). A model added with Browse stays in the model: right-click it in the Selection Tree > Delete to take it out. Save the model (Ctrl+S) to keep the change.");
+        }
+
+        private void RunList(List<ClashTest> chosen, string lead = "")
+        {
+            if (chosen.Count == 0) { Say("No tests to run.", true); return; }
             if (_missing.Count > 0 && MessageBox.Show(this, $"{_missing.Count} model file(s) in the project folders are not in this model, so their clashes are not checked:\n\n  " +
                     string.Join("\n  ", _missing.Take(8)) + (_missing.Count > 8 ? "\n  …" : "") + "\n\nRun anyway? (No: press \"Append them\" first.)",
                     "Run Clash Tests", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
@@ -421,7 +475,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 {
                     int problems = rows.Count(r => r.Error.Length > 0);
                     TimeSpan took = DateTime.Now - start;
-                    Say($"{(stopped ? "Stopped after" : "Ran")} {rows.Count} test(s) in {(took.TotalMinutes >= 1 ? $"{took.TotalMinutes:0} min" : $"{took.TotalSeconds:0} s")}: " +
+                    Say(lead + $"{(stopped ? "Stopped after" : "Ran")} {rows.Count} test(s) in {(took.TotalMinutes >= 1 ? $"{took.TotalMinutes:0} min" : $"{took.TotalSeconds:0} s")}: " +
                         $"{rows.Sum(r => r.Total)} clashes, {rows.Sum(r => r.New)} new." +
                         (problems > 0 ? $"  {problems} test(s) could not run (red rows)." : "") +
                         (rows.Any(r => r.ShownForRun > 0) ? $"  {rows.Count(r => r.ShownForRun > 0)} test(s) use hidden models: shown for the run, hidden again." : "") +

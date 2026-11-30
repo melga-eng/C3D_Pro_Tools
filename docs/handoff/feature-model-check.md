@@ -1,0 +1,4 @@
+Branch: feature/model-check, merged to main.
+Changed: Run Clash Tests "Check models...": tick models in the NWF or Browse a file from anywhere (appended), pick the network whose tests to copy; copies named "Check | ..." with the models on side A (side B without them), for the ticked areas, test types and Latest / IFC; run at once; "Remove the model check" link. Engine AddCheck / RemoveCheck / TopModels; ModelCheck naming (unit tests).
+Checked: clash-matrix-test -Operation modelcheck on the real-model NWF copy with a copy of your 010001-AGL.nwc (outside the project): 45 tests like 07 AGL Primary, side A only the model, side B without it, 467 clashes, 0 errors, removed (473 tests left). Window and picker screenshots. Caught: copied tests kept their id (fixed).
+Not checked: the picker clicked by hand in your Navisworks; Browse with a DWG / IFC file (Navisworks reads them, not tried).
