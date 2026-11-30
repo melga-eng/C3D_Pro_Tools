@@ -109,6 +109,7 @@ namespace C3DProTools.Navis
         public FormClashGrouper()
         {
             Text = "Clash Grouper";
+            FormClosing += (s, e) => { if (_grouping) e.Cancel = true; };   // press Cancel on the progress bar first
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 9f);
             BackColor = Page;
@@ -406,7 +407,19 @@ namespace C3DProTools.Navis
             return true;
         }
 
+        private bool _grouping;   // the window stays responsive while grouping: a second press is ignored
+
         private void RunGroup()
+        {
+            if (_grouping) return;
+            _grouping = true;
+            // No other button while grouping (Undo or Send on a test being written); Cancel is on the Navisworks progress bar.
+            foreach (Control c in Controls) c.Enabled = false;
+            try { RunGroupOnce(); }
+            finally { foreach (Control c in Controls) c.Enabled = true; _grouping = false; }
+        }
+
+        private void RunGroupOnce()
         {
             List<TestItem> chosen = Ticked();
             if (chosen.Count == 0) { Say("Tick the clash tests to group (left, step 1).", true); return; }
@@ -415,17 +428,32 @@ namespace C3DProTools.Navis
             Say($"Grouping {chosen.Count} test(s)…");
             Refresh();
             var runs = new List<TestGrouping>();
+            // The Navisworks progress bar with Cancel (2026-11-30: thousands of clashes looked frozen).
+            Progress bar = null;
             try
             {
-                foreach (TestItem ti in chosen)
+                bar = NavisApp.BeginProgress("Clash Grouper", $"Grouping {chosen.Count} test(s)");
+                for (int k = 0; k < chosen.Count; k++)
                 {
+                    TestItem ti = chosen[k];
                     ClashTest t = Find(ti);
                     if (t == null) continue;
-                    try { runs.Add(ClashGrouperEngine.Group(Doc, t, _item1.Checked, o)); }
+                    int at = k;
+                    try
+                    {
+                        runs.Add(ClashGrouperEngine.Group(Doc, t, _item1.Checked, o,
+                            (what, part) => { bar.Update((at + part) / chosen.Count); Say(what); System.Windows.Forms.Application.DoEvents(); },
+                            () => bar.IsCanceled));
+                    }
+                    catch (OperationCanceledException) { runs.Add(new TestGrouping { Test = ti.Name, Error = "stopped; the test was left as it was" }); break; }
                     catch (Exception ex) { C3DProLogger.Error("Clash Grouper failed on " + ti.Name, ex); runs.Add(new TestGrouping { Test = ti.Name, Error = ex.Message }); }
                 }
             }
-            finally { Cursor = Cursors.Default; }
+            finally
+            {
+                try { if (bar != null) NavisApp.EndProgress(); } catch (Exception) { }
+                Cursor = Cursors.Default;
+            }
             Fill();
             string first = runs.FirstOrDefault(r => string.IsNullOrEmpty(r.Error))?.Test;
             for (int i = 0; i < _groupTest.Items.Count; i++) if (((TestItem)_groupTest.Items[i]).Name == first) _groupTest.SelectedIndex = i;

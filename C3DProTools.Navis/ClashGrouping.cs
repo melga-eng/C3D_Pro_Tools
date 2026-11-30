@@ -42,14 +42,26 @@ namespace C3DProTools.Navis
     public static class ClashGrouping
     {
         /// <summary>Connected element sets: each element's set number (elements touching within the gap, chained).</summary>
-        public static int[] ConnectedSets(IReadOnlyList<MainElement> elements, double gap)
+        public static int[] ConnectedSets(IReadOnlyList<MainElement> elements, double gap, Func<bool> cancelled = null)
         {
             int n = elements.Count;
             var parent = Enumerable.Range(0, n).ToArray();
             int Find(int i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
-            for (int i = 0; i < n; i++)
-                for (int j = i + 1; j < n; j++)
+            // Sorted by the left edge of the box: an element only meets those starting before its right edge plus the gap
+            // (2026-11-30, every pair was compared). The sets do not depend on the order.
+            int[] order = Enumerable.Range(0, n).OrderBy(i => elements[i].MinX).ToArray();
+            for (int p = 0; p < n; p++)
+            {
+                int i = order[p];
+                double reach = elements[i].MaxX + gap;
+                for (int q = p + 1; q < n && elements[order[q]].MinX <= reach; q++)
+                {
+                    int j = order[q];
                     if (Find(i) != Find(j) && Touch(elements[i], elements[j], gap)) parent[Find(i)] = Find(j);
+                }
+                if ((p & 255) == 0 && cancelled?.Invoke() == true) throw new OperationCanceledException("Grouping stopped.");
+            }
+            // The numbers only tell sets apart; the groups are sorted afterwards, so the order of joining does not show.
             return Enumerable.Range(0, n).Select(Find).ToArray();
         }
 
@@ -118,37 +130,124 @@ namespace C3DProTools.Navis
         /// set, clashes are joined closest first while every clash stays within the largest span of every other (complete
         /// linkage), so a chain along a long route never grows past the span.
         /// </summary>
-        public static List<List<int>> Group(IReadOnlyList<ClashPoint> clashes, int[] elementSet, GroupingOptions o)
+        public static List<List<int>> Group(IReadOnlyList<ClashPoint> clashes, int[] elementSet, GroupingOptions o, Action<int, int> progress = null, Func<bool> cancelled = null)
         {
             var result = new List<List<int>>();
             var buckets = clashes.Where(c => o.Statuses.Contains(c.Status))
-                                 .GroupBy(c => (c.Status.ToLowerInvariant(), elementSet[c.Element]));
+                                 .GroupBy(c => (c.Status.ToLowerInvariant(), elementSet[c.Element])).ToList();
+            int done = 0, total = buckets.Sum(b => b.Count());
             foreach (var bucket in buckets)
             {
-                List<List<ClashPoint>> groups = bucket.Select(c => new List<ClashPoint> { c }).ToList();
-                while (true)
-                {
-                    int bi = -1, bj = -1;
-                    double best = double.MaxValue;
-                    for (int i = 0; i < groups.Count; i++)
-                        for (int j = i + 1; j < groups.Count; j++)
-                        {
-                            double far = 0, near = double.MaxValue;
-                            foreach (ClashPoint a in groups[i])
-                                foreach (ClashPoint b in groups[j])
-                                {
-                                    double d = Dist(a, b);
-                                    far = Math.Max(far, d); near = Math.Min(near, d);
-                                }
-                            if (far <= o.MaxSpan && near < best) { best = near; bi = i; bj = j; }
-                        }
-                    if (bi < 0) break;
-                    groups[bi].AddRange(groups[bj]);
-                    groups.RemoveAt(bj);
-                }
-                result.AddRange(groups.Where(g => g.Count > 1).Select(g => g.Select(c => c.Index).OrderBy(x => x).ToList()));
+                if (cancelled?.Invoke() == true) throw new OperationCanceledException("Grouping stopped.");
+                List<ClashPoint> pts = bucket.ToList();
+                result.AddRange(Cluster(pts, o.MaxSpan, cancelled).Where(g => g.Count > 1).Select(g => g.Select(i => pts[i].Index).OrderBy(x => x).ToList()));
+                done += pts.Count; progress?.Invoke(done, total);
             }
             return result.OrderByDescending(g => g.Count).ThenBy(g => g[0]).ToList();
+        }
+
+        /// <summary>Most clash pairs closer than the span that one bucket may hold (memory guard): about 1 GB.</summary>
+        public const long MaxPairs = 8_000_000;
+
+        /// <summary>
+        /// The same joining as before (2026-11-30, 18,531 clashes froze the window): repeatedly join the two groups whose closest
+        /// clashes are nearest, among those whose farthest clashes are within the span; ties go to the earlier groups. Only
+        /// pairs within the span are kept (a pair farther apart can never be in one group), in a queue, so thousands of clashes
+        /// take seconds instead of hours. Returns positions in <paramref name="pts"/>.
+        /// </summary>
+        private static List<List<int>> Cluster(List<ClashPoint> pts, double span, Func<bool> cancelled)
+        {
+            int n = pts.Count;
+            // Pairs within the span, found through a grid of span-sized cells.
+            var cells = new Dictionary<(long, long, long), List<int>>();
+            (long, long, long) Cell(ClashPoint p) => ((long)Math.Floor(p.X / span), (long)Math.Floor(p.Y / span), (long)Math.Floor(p.Z / span));
+            for (int i = 0; i < n; i++)
+            {
+                var c = Cell(pts[i]);
+                if (!cells.TryGetValue(c, out var list)) cells[c] = list = new List<int>();
+                list.Add(i);
+            }
+            // links[g][k] = (closest, farthest) between groups g and k; only pairs whose farthest is within the span.
+            var links = new Dictionary<int, (double near, double far)>[n];
+            for (int i = 0; i < n; i++) links[i] = new Dictionary<int, (double, double)>();
+            var queue = new PairQueue();
+            long pairs = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var (cx, cy, cz) = Cell(pts[i]);
+                for (long x = cx - 1; x <= cx + 1; x++)
+                    for (long y = cy - 1; y <= cy + 1; y++)
+                        for (long z = cz - 1; z <= cz + 1; z++)
+                        {
+                            if (!cells.TryGetValue((x, y, z), out var list)) continue;
+                            foreach (int j in list)
+                            {
+                                if (j <= i) continue;
+                                double d = Dist(pts[i], pts[j]);
+                                if (d > span) continue;
+                                links[i][j] = (d, d); links[j][i] = (d, d);
+                                queue.Push(d, i, j);
+                                if (++pairs > MaxPairs) throw new InvalidOperationException($"too many clashes close together ({n:N0} clashes within reach of each other). Group a test with fewer clashes, or a smaller largest span.");
+                            }
+                        }
+                if ((i & 1023) == 0 && cancelled?.Invoke() == true) throw new OperationCanceledException("Grouping stopped.");
+            }
+            // A group is known by its earliest clash position, as the list order of the old method.
+            var members = new List<int>[n];
+            for (int i = 0; i < n; i++) members[i] = new List<int> { i };
+            int merges = 0;
+            while (queue.Count > 0)
+            {
+                var (near, a, b) = queue.Pop();
+                if (members[a] == null || members[b] == null || !links[a].TryGetValue(b, out var ab) || ab.near != near) continue;   // stale entry
+                // Join b into a (a < b): a pair stays only if both old pairs were within the span.
+                members[a].AddRange(members[b]); members[b] = null;
+                var joined = new Dictionary<int, (double, double)>();
+                foreach (var kv in links[a])
+                {
+                    int k = kv.Key;
+                    if (k == b) continue;
+                    links[k].Remove(a);
+                    if (links[b].TryGetValue(k, out var bk))
+                    {
+                        var v = (Math.Min(kv.Value.near, bk.near), Math.Max(kv.Value.far, bk.far));
+                        if (v.Item2 <= span) { joined[k] = v; links[k][a] = v; queue.Push(v.Item1, Math.Min(a, k), Math.Max(a, k)); }
+                    }
+                }
+                foreach (int k in links[b].Keys) links[k].Remove(b);
+                links[a] = joined; links[b] = null;
+                if ((++merges & 1023) == 0 && cancelled?.Invoke() == true) throw new OperationCanceledException("Grouping stopped.");
+            }
+            return members.Where(m => m != null).ToList();
+        }
+
+        /// <summary>A binary heap of (distance, a, b), smallest first, ties by a then b (.NET Framework has no PriorityQueue).</summary>
+        private sealed class PairQueue
+        {
+            private readonly List<(double d, int a, int b)> _h = new List<(double, int, int)>();
+            public int Count => _h.Count;
+            private static bool Less((double d, int a, int b) x, (double d, int a, int b) y) => x.d < y.d || (x.d == y.d && (x.a < y.a || (x.a == y.a && x.b < y.b)));
+            public void Push(double d, int a, int b)
+            {
+                _h.Add((d, a, b));
+                int i = _h.Count - 1;
+                while (i > 0) { int p = (i - 1) / 2; if (!Less(_h[i], _h[p])) break; (_h[i], _h[p]) = (_h[p], _h[i]); i = p; }
+            }
+            public (double d, int a, int b) Pop()
+            {
+                var top = _h[0]; int last = _h.Count - 1;
+                _h[0] = _h[last]; _h.RemoveAt(last);
+                int i = 0;
+                while (true)
+                {
+                    int l = 2 * i + 1, r = l + 1, m = i;
+                    if (l < _h.Count && Less(_h[l], _h[m])) m = l;
+                    if (r < _h.Count && Less(_h[r], _h[m])) m = r;
+                    if (m == i) break;
+                    (_h[i], _h[m]) = (_h[m], _h[i]); i = m;
+                }
+                return top;
+            }
         }
 
         private static double Dist(ClashPoint a, ClashPoint b)

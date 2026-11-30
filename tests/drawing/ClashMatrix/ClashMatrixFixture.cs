@@ -54,6 +54,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "runwindow") return RunWindow(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "ifcwindow") return IfcWindow(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "hiddenrun") return HiddenRun(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "group") return GroupTests(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
@@ -284,6 +285,37 @@ public sealed class ClashMatrixFixture : AddInPlugin
         var run = MatrixOperations.Execute(doc, asRun);
         run.Add(new XAttribute("HideItems", items.Count), new XAttribute("HiddenAfter", items.Count(i => i.IsHidden)));
         new XDocument(run).Save(report);
+        return 0;
+    }
+
+    /// <summary>Clash Grouper speed (2026-11-30: froze on thousands of clashes): runs the chosen tests, then groups each one as
+    /// the window does (default options, item 1 main), timing every phase.</summary>
+    int GroupTests(Document doc, XElement request, string report)
+    {
+        var asRun = new XElement(request); asRun.SetAttributeValue("Operation", "runtests");
+        var run = MatrixOperations.Execute(doc, asRun);
+        var x = new XElement("Group", run);
+        var o = new C3DProTools.Navis.GroupingOptions();
+        foreach (var test in MatrixEngine.AllTests(doc).Where(t => run.Elements("Test").Any(r => (string)r.Attribute("Name") == t.DisplayName && (int)r.Attribute("Total") > 1)).ToList())
+        {
+            var phases = new List<XElement>(); var watch = System.Diagnostics.Stopwatch.StartNew(); string last = ""; double lastAt = 0;
+            void Phase(string what, double part)
+            {
+                string head = what.Contains(": ") ? System.Text.RegularExpressions.Regex.Replace(what.Substring(what.IndexOf(": ") + 2), @"[\d,]+", "#") : what;
+                if (head != last) { if (last.Length > 0) phases.Add(new XElement("Phase", new XAttribute("What", last), new XAttribute("Seconds", Math.Round(watch.Elapsed.TotalSeconds - lastAt, 1)))); last = head; lastAt = watch.Elapsed.TotalSeconds; }
+            }
+            var t = new XElement("Test", new XAttribute("Name", test.DisplayName));
+            try
+            {
+                var g = C3DProTools.Navis.ClashGrouperEngine.Group(doc, test, true, o, Phase, () => false);
+                Phase("done", 1);
+                t.Add(new XAttribute("Clashes", g.Clashes), new XAttribute("Groups", g.Groups), new XAttribute("Grouped", g.Grouped), new XAttribute("Single", g.Single));
+            }
+            catch (Exception ex) { t.Add(new XAttribute("Error", ex.Message)); }
+            t.Add(new XAttribute("Seconds", Math.Round(watch.Elapsed.TotalSeconds, 1)), phases);
+            x.Add(t);
+        }
+        new XDocument(x).Save(report);
         return 0;
     }
 
