@@ -57,6 +57,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "group") return GroupTests(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "modelcheck") return ModelCheckRun(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "review") return ReviewWindow(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "testfilter") return TestFilter(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
@@ -420,6 +421,42 @@ public sealed class ClashMatrixFixture : AddInPlugin
         return 0;
     }
     static bool Always<T>(T row) => true;
+
+    /// <summary>Clash Grouper review: the clash TESTS filtered (2026-11-30, your correction): find, network, area, models, type,
+    /// with clashes only; the "Clash test" list shows only what passes.</summary>
+    int TestFilter(Document doc, XElement request, string report)
+    {
+        var asRun = new XElement(request); asRun.SetAttributeValue("Operation", "runtests");
+        MatrixOperations.Execute(doc, asRun);
+        var x = new XElement("TestFilter");
+        BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic;
+        using (var form = new C3DProTools.Navis.FormClashGrouper())
+        {
+            form.ShowInTaskbar = false; form.Show(); form.Fill(); System.Windows.Forms.Application.DoEvents();
+            T Get<T>(string name) => (T)typeof(C3DProTools.Navis.FormClashGrouper).GetField(name, f).GetValue(form);
+            var list = Get<System.Windows.Forms.ComboBox>("_groupTest");
+            XElement Now(string step) => new XElement("Step", new XAttribute("Name", step), new XAttribute("Count", Get<System.Windows.Forms.Label>("_tCount").Text),
+                list.Items.Cast<object>().Take(6).Select(o => new XElement("Test", o.ToString())));
+            x.Add(Now("default (with clashes only)"));
+            Get<System.Windows.Forms.CheckBox>("_tWith").Checked = false; x.Add(Now("all tests"));
+            Get<System.Windows.Forms.CheckBox>("_tWith").Checked = true;
+            void Pick(string field, string value) { var c = Get<System.Windows.Forms.ComboBox>(field); c.SelectedIndex = c.Items.IndexOf(value); }
+            x.Add(new XElement("Networks", Get<System.Windows.Forms.ComboBox>("_tNetwork").Items.Cast<object>().Select(o => new XElement("N", o))));
+            Pick("_tNetwork", "07 AGL Primary"); x.Add(Now("network 07 AGL Primary"));
+            Pick("_tArea", "North"); x.Add(Now("+ area North"));
+            Pick("_tModels", "IFC"); x.Add(Now("+ models IFC"));
+            Pick("_tType", "Hard"); x.Add(Now("+ type Hard"));
+            Get<System.Windows.Forms.TextBox>("_tFind").Text = "storm"; x.Add(Now("+ find storm"));
+            Get<System.Windows.Forms.TextBox>("_tFind").Text = "";
+            Pick("_tType", "All");
+            typeof(C3DProTools.Navis.FormClashGrouper).GetMethod("StepTest", f).Invoke(form, new object[] { 1 });
+            x.Add(new XElement("NextTest", list.SelectedItem?.ToString()));
+            form.ClientSize = new Size(1280, 800); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+            using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), "ClashGrouper-TestFilter.png")); }
+        }
+        new XDocument(x).Save(report);
+        return 0;
+    }
 
     int RunWindow(Document doc, XElement request, string report)
     {
