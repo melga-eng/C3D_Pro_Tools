@@ -9,14 +9,14 @@ namespace C3DProTools.Navis.ClashMatrix
     /// <summary>
     /// Model check (2026-11-30, your request: "run clash test against everything as I do in any other utility but with certain
     /// models I select"): the chosen models take a network's place in copies of that network's tests. The copies are named
-    /// "Check | ..." so they show as their own "Check" network in Run Clash Tests and keep the area and [IFC] tags.
+    /// "Model check | ..." so they show as their own "Model check" network in Run Clash Tests and keep the area and [IFC] tags.
     /// </summary>
     public static class ModelCheck
     {
-        public const string Network = "Check";
+        public const string Network = "Model check";   // distinctive: Remove deletes tests by this name (review finding)
 
         /// <summary>"07 AGL Primary | B_AGL Primary vs PR-Storm Drainage [IFC] [North]" checked with "010001-AGL" is
-        /// "Check | B_010001-AGL vs PR-Storm Drainage [IFC] [North]".</summary>
+        /// "Model check | B_010001-AGL vs PR-Storm Drainage [IFC] [North]".</summary>
         public static string Name(string template, string label)
         {
             string rest = template ?? "";

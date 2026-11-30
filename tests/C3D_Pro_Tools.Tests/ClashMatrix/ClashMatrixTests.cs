@@ -254,9 +254,9 @@ public sealed class ClashMatrixTests : IDisposable
 
     // Model check (2026-11-30): copies of a network's tests with the chosen models in its place.
     [Theory]
-    [InlineData("07 AGL Primary | B_AGL Primary vs PR-Storm Drainage [IFC] [North]", "010001-AGL", "Check | B_010001-AGL vs PR-Storm Drainage [IFC] [North]")]
-    [InlineData("04 ICT | A_ICT vs PR-Storm Drainage [CLR 300mm]", "x", "Check | A_x vs PR-Storm Drainage [CLR 300mm]")]
-    [InlineData("My test", "x", "Check | x vs My test")]
+    [InlineData("07 AGL Primary | B_AGL Primary vs PR-Storm Drainage [IFC] [North]", "010001-AGL", "Model check | B_010001-AGL vs PR-Storm Drainage [IFC] [North]")]
+    [InlineData("04 ICT | A_ICT vs PR-Storm Drainage [CLR 300mm]", "x", "Model check | A_x vs PR-Storm Drainage [CLR 300mm]")]
+    [InlineData("My test", "x", "Model check | x vs My test")]
     public void A_check_test_is_named_after_its_template(string template, string label, string expected)
     {
         string name = ModelCheck.Name(template, label);

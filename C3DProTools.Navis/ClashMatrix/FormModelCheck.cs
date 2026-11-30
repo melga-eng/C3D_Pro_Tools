@@ -31,6 +31,7 @@ namespace C3DProTools.Navis.ClashMatrix
         {
             public Model Model;
             public override string ToString() => Path.GetFileName(Model.FileName ?? "");
+            public string Key => Full(Model.FileName);
         }
 
         public FormModelCheck(Document doc, IEnumerable<string> networks, string lastNetwork)
@@ -75,12 +76,14 @@ namespace C3DProTools.Navis.ClashMatrix
             _filter.TextChanged += (s, e) => FillList();
             _models.ItemCheck += (s, e) =>
             {
-                string name = _models.Items[e.Index].ToString();
-                if (e.NewValue == CheckState.Checked) _ticked.Add(name); else _ticked.Remove(name);
+                string key = ((Item)_models.Items[e.Index]).Key;   // by full path: two files of one name are two models (review finding)
+                if (e.NewValue == CheckState.Checked) _ticked.Add(key); else _ticked.Remove(key);
                 BeginInvoke((Action)(() => _note.Text = $"{_ticked.Count} model(s) ticked"));
             };
             Reload();
         }
+
+        private static string Full(string path) { try { return Path.GetFullPath(path ?? ""); } catch (Exception) { return path ?? ""; } }
 
         private void Reload() { _all = MatrixEngine.TopModels(_doc); FillList(); }
 
@@ -93,7 +96,7 @@ namespace C3DProTools.Navis.ClashMatrix
             {
                 string name = Path.GetFileName(m.FileName ?? "");
                 if (q.Length > 0 && !C3DProTools.Shared.WordSearch.Matches(name, q)) continue;
-                _models.Items.Add(new Item { Model = m }, _ticked.Contains(name));
+                _models.Items.Add(new Item { Model = m }, _ticked.Contains(Full(m.FileName)));
             }
             _models.EndUpdate();
         }
@@ -112,7 +115,7 @@ namespace C3DProTools.Navis.ClashMatrix
                     try { if (!_doc.TryAppendFile(d.FileName)) { _note.Text = "Navisworks could not open " + name; return; } }
                     finally { UseWaitCursor = false; }
                 }
-                _ticked.Add(name);
+                _ticked.Add(Full(d.FileName));
                 _filter.Text = "";
                 Reload();
                 _note.Text = (already ? name + " is already in the model; ticked." : name + " added to the model and ticked.") + $"  {_ticked.Count} model(s) ticked";
@@ -121,7 +124,7 @@ namespace C3DProTools.Navis.ClashMatrix
 
         private void Done()
         {
-            Chosen = _all.Where(m => _ticked.Contains(Path.GetFileName(m.FileName ?? ""))).ToList();
+            Chosen = _all.Where(m => _ticked.Contains(Full(m.FileName))).ToList();
             if (Chosen.Count == 0) { _note.Text = "Tick at least one model."; return; }
             if (NetworkName.Length == 0) { _note.Text = "This model has no network tests to copy. Set up or create the tests first."; return; }
             DialogResult = DialogResult.OK;

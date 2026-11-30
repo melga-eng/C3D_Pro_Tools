@@ -424,6 +424,9 @@ namespace C3DProTools.Navis.ClashMatrix
                 var templates = Pick(new HashSet<string>(new[] { pick.NetworkName }, StringComparer.OrdinalIgnoreCase));
                 if (templates.Count == 0) { Fill(false); Say($"{pick.NetworkName} has no tests for the ticked areas and test types. Tick them on the left, then Check models again.", true); return; }
                 string label = ModelCheck.Label(pick.Chosen.Select(m => m.FileName));
+                int previous = MatrixEngine.AllTests(Doc).Count(t => ModelCheck.IsCheck(t.DisplayName));
+                if (previous > 0 && MessageBox.Show(this, $"The model already has a model check ({previous} \"{ModelCheck.Network} | …\" tests). It is replaced by this one; its results go. Continue?",
+                        "Check models", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) { Fill(false); return; }
                 List<Guid> ids;
                 try { ids = MatrixEngine.AddCheck(Doc, pick.Chosen.Select(m => m.RootItem).ToList(), label, templates); }
                 catch (Exception ex) { C3DProLogger.Error("Run Clash Tests: model check failed", ex); Say("The check could not be set up: " + ex.Message, true); return; }
@@ -436,6 +439,9 @@ namespace C3DProTools.Navis.ClashMatrix
         private void RemoveCheck()
         {
             if (_busy) return;
+            int count = MatrixEngine.AllTests(Doc).Count(t => ModelCheck.IsCheck(t.DisplayName));
+            if (count > 0 && MessageBox.Show(this, $"Remove the {count} \"{ModelCheck.Network} | …\" test(s) and their results? Other tests are not touched.",
+                    "Remove the model check", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             int n = MatrixEngine.RemoveCheck(Doc);
             Fill(false);
             Say(n == 0 ? "There is no model check in this model." : $"Removed the {n} check test(s). A model added with Browse stays in the model: right-click it in the Selection Tree > Delete to take it out. Save the model (Ctrl+S) to keep the change.");
