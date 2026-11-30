@@ -242,7 +242,7 @@ namespace C3DProTools.Navis
                 var others = rs.Select(c => item1Main ? c.Item2 : c.Item1).Where(i => i != null).ToList();
                 var row = new ReviewRow
                 {
-                    Name = s.DisplayName, Group = s is GroupItem, Clashes = rs.Count,
+                    Id = s.Guid, Name = s.DisplayName, Group = s is GroupItem, Clashes = rs.Count,
                     MainElement = Few(rs.Select(c => item1Main ? c.Item1 : c.Item2).Where(i => i != null).Select(i => ClashGrouping.BaseName(i.DisplayName))),
                     OtherModels = others.Select(Model).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                     OtherLayer = Few(others.Select(Layer)),
@@ -261,12 +261,13 @@ namespace C3DProTools.Navis
         /// Click to look (2026-11-30): selects the row's items, colours the main side red and the other side green (temporary,
         /// as Clash Detective does) and zooms to them. <paramref name="isolate"/> also hides everything else.
         /// </summary>
-        public static int Show(Document doc, ClashTest test, string name, bool item1Main, bool isolate)
+        public static int Show(Document doc, ClashTest test, Guid id, bool item1Main, bool isolate)
         {
-            var main = Items(test, new[] { name }, item1Main, !item1Main);
-            var other = Items(test, new[] { name }, !item1Main, item1Main);
+            var main = Items(test, new[] { id }, item1Main, !item1Main);
+            var other = Items(test, new[] { id }, !item1Main, item1Main);
             var both = new ModelItemCollection(); both.AddRange(main); both.AddRange(other);
             doc.Models.ResetAllTemporaryMaterials();
+            _coloured = true;
             if (main.Count > 0) doc.Models.OverrideTemporaryColor(main, Autodesk.Navisworks.Api.Color.Red);
             if (other.Count > 0) doc.Models.OverrideTemporaryColor(other, Autodesk.Navisworks.Api.Color.Green);
             if (isolate) Isolate(doc, both);
@@ -275,32 +276,59 @@ namespace C3DProTools.Navis
             return both.Count;
         }
 
-        /// <summary>Hides everything but these items (their ancestors and descendants stay), as Navisworks' Hide Unselected.</summary>
+        // What the review hid and coloured, so it can be put back exactly (review finding: your own hidden models stay hidden).
+        private static readonly List<ModelItem> _isolated = new List<ModelItem>();
+        private static bool _coloured;
+
+        /// <summary>Hides everything but these items (their ancestors and descendants stay), as Navisworks' Hide Unselected.
+        /// Only items that were visible are hidden, and they are remembered; a previous isolation is undone first.</summary>
         private static void Isolate(Document doc, ModelItemCollection keep)
         {
-            doc.Models.ResetAllHidden();
+            RestoreIsolation(doc);
             var onPath = new HashSet<ModelItem>(keep.SelectMany(i => i.AncestorsAndSelf));
             var chosen = new HashSet<ModelItem>(keep);
             var hide = new ModelItemCollection();
             foreach (ModelItem a in onPath)
                 if (!chosen.Contains(a))
-                    foreach (ModelItem c in a.Children) if (!onPath.Contains(c)) hide.Add(c);
+                    foreach (ModelItem c in a.Children) if (!onPath.Contains(c) && !c.IsHidden) hide.Add(c);
             foreach (Model m in doc.Models)
-                if (m.RootItem != null && m.RootItem.Parent == null && !onPath.Contains(m.RootItem)) hide.Add(m.RootItem);
-            if (hide.Count > 0) doc.Models.SetHidden(hide, true);
+                if (m.RootItem != null && m.RootItem.Parent == null && !onPath.Contains(m.RootItem) && !m.RootItem.IsHidden) hide.Add(m.RootItem);
+            if (hide.Count > 0) { doc.Models.SetHidden(hide, true); _isolated.AddRange(hide); }
         }
 
-        /// <summary>Shows everything again and takes the review colours off.</summary>
-        public static void ShowAll(Document doc) { doc.Models.ResetAllHidden(); doc.Models.ResetAllTemporaryMaterials(); }
-
-        /// <summary>The items of the groups (and single clashes) chosen: item 1, item 2 or both.</summary>
-        public static ModelItemCollection Items(ClashTest test, IEnumerable<string> groupNames, bool item1, bool item2)
+        private static void RestoreIsolation(Document doc)
         {
-            var names = new HashSet<string>(groupNames ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            if (_isolated.Count > 0) { try { doc.Models.SetHidden(_isolated, false); } catch (Exception ex) { C3DProLogger.Warn("Clash Grouper: could not show the isolated items again", ex); } }
+            _isolated.Clear();
+        }
+
+        /// <summary>Undoes what the review did: shows what its double-click hid (nothing else) and takes its colours off.</summary>
+        public static void ClearReview(Document doc)
+        {
+            if (doc == null) return;
+            RestoreIsolation(doc);
+            if (_coloured) { doc.Models.ResetAllTemporaryMaterials(); _coloured = false; }
+        }
+
+        /// <summary>The items of the groups (and single clashes) chosen by name (the command-line path); the window uses ids.</summary>
+        public static ModelItemCollection Items(ClashTest test, IEnumerable<string> groupNames, bool item1, bool item2) =>
+            Items(test, IdsOf(test, groupNames), item1, item2);
+
+        /// <summary>The ids of the test's groups and clashes with these names.</summary>
+        public static List<Guid> IdsOf(ClashTest test, IEnumerable<string> names)
+        {
+            var set = new HashSet<string>(names ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            return test.Children.Where(s => set.Contains(s.DisplayName)).Select(s => s.Guid).ToList();
+        }
+
+        /// <summary>The items of the groups (and single clashes) chosen: item 1, item 2 or both. By id: two rows may share a name (review finding).</summary>
+        public static ModelItemCollection Items(ClashTest test, IEnumerable<Guid> ids, bool item1, bool item2)
+        {
+            var chosen = new HashSet<Guid>(ids ?? Enumerable.Empty<Guid>());
             var items = new ModelItemCollection();
             foreach (SavedItem s in test.Children)
             {
-                if (!names.Contains(s.DisplayName)) continue;
+                if (!chosen.Contains(s.Guid)) continue;
                 IEnumerable<ClashResult> rs = s is ClashResult r ? new[] { r } : s is GroupItem g ? g.Children.OfType<ClashResult>() : Enumerable.Empty<ClashResult>();
                 foreach (ClashResult c in rs)
                 {
@@ -318,15 +346,18 @@ namespace C3DProTools.Navis
         /// single clashes (the main side, the network being changed, is not imported), read with their geometry, and one area per
         /// group or clash. The items are also selected, to show what was sent. Returns the package.
         /// </summary>
-        public static NavisLink.NavisResponse Send(Document doc, ClashTest test, IEnumerable<string> names, bool item1Main)
+        public static NavisLink.NavisResponse Send(Document doc, ClashTest test, IEnumerable<string> names, bool item1Main) =>
+            Send(doc, test, IdsOf(test, names), item1Main);
+
+        public static NavisLink.NavisResponse Send(Document doc, ClashTest test, IEnumerable<Guid> ids, bool item1Main)
         {
             double toMetres = NavisExtractor.ToMetres(doc.Units);
-            var chosen = new HashSet<string>(names ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            var chosen = new HashSet<Guid>(ids ?? Enumerable.Empty<Guid>());
             var items = new ModelItemCollection();
             var areas = new List<NavisLink.NavisClashArea>();
             foreach (SavedItem s in test.Children)
             {
-                if (!chosen.Contains(s.DisplayName)) continue;
+                if (!chosen.Contains(s.Guid)) continue;
                 List<ClashResult> rs = s is ClashResult r ? new List<ClashResult> { r } : s is GroupItem g ? g.Children.OfType<ClashResult>().ToList() : new List<ClashResult>();
                 if (rs.Count == 0) continue;
                 var a = new NavisLink.NavisClashArea

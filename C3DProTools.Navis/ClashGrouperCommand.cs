@@ -115,7 +115,7 @@ namespace C3DProTools.Navis
         private readonly NumericUpDown _minDepth = new NumericUpDown { Minimum = 0, Maximum = 100000, Width = 70, TextAlign = HorizontalAlignment.Right, Margin = new Padding(0, 0, 4, 4) };
         private readonly Label _shownCount = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 0, 0, 4) };
         private List<ReviewRow> _rows = new List<ReviewRow>();
-        private readonly HashSet<string> _tickedRows = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<Guid> _tickedRows = new HashSet<Guid>();   // by id: two rows may share a name (review finding)
         private int _sortColumn = -1;
         private bool _sortAscending = true, _filling;
         private const string AnyModel = "(any model)";
@@ -345,10 +345,10 @@ namespace C3DProTools.Navis
             // Click a row to look at it in the model; double-click to see only it (Show all brings everything back).
             _groups.SelectedIndexChanged += (s, e) => { if (!_filling && _groups.SelectedItems.Count == 1) BeginInvoke((Action)(() => Look(false))); };
             _groups.DoubleClick += (s, e) => Look(true);
-            _groups.ItemChecked += (s, e) => { if (_filling) return; string n = ((RowTag)e.Item.Tag).Name; if (e.Item.Checked) _tickedRows.Add(n); else _tickedRows.Remove(n); ShowShown(); };
+            _groups.ItemChecked += (s, e) => { if (_filling) return; Guid n = ((RowTag)e.Item.Tag).Id; if (e.Item.Checked) _tickedRows.Add(n); else _tickedRows.Remove(n); ShowShown(); };
             t.Controls.Add(_groups);
             t.Controls.Add(Row(new Label { Text = "Click a row to zoom to it (red: main side, green: other side); double-click to see only it.", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 4, 8, 0) },
-                Link("Show all", () => { ClashGrouperEngine.ShowAll(Doc); Say("Everything shown, review colours off."); })));
+                Link("Show all", () => { ClashGrouperEngine.ClearReview(Doc); Say("What the review hid is shown again and its colours are off; models you hid yourself stay hidden."); })));
 
             t.Controls.Add(Row(new Label { Text = "Select in the model:", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 12, 8, 0) },
                 Secondary("All items", (s, e) => SelectItems(true, true)), Secondary("Item 1", (s, e) => SelectItems(true, false)), Secondary("Item 2", (s, e) => SelectItems(false, true))));
@@ -394,7 +394,7 @@ namespace C3DProTools.Navis
             public override string ToString() => $"{Name}   ({Count} clashes)";
         }
 
-        private sealed class RowTag { public string Name; public bool Group; }
+        private sealed class RowTag { public Guid Id; public string Name; public bool Group; }
 
         private ClashTest Find(TestItem ti) => ClashGrouperEngine.Tests(Doc).FirstOrDefault(t => t.Guid == ti.Id);
 
@@ -443,7 +443,7 @@ namespace C3DProTools.Navis
             {
                 var tag = (RowTag)i.Tag; bool tick = on(tag);
                 i.Checked = tick;
-                if (tick) _tickedRows.Add(tag.Name); else _tickedRows.Remove(tag.Name);
+                if (tick) _tickedRows.Add(tag.Id); else _tickedRows.Remove(tag.Id);
             }
             _filling = false;
             ShowShown();
@@ -576,7 +576,7 @@ namespace C3DProTools.Navis
                 shown = _sortAscending ? shown.OrderBy(key) : shown.OrderByDescending(key);
             }
             var list = shown.ToList();
-            _tickedRows.IntersectWith(list.Select(r => r.Name));
+            _tickedRows.IntersectWith(list.Select(r => r.Id));
             _filling = true;
             _groups.BeginUpdate();
             _groups.Items.Clear();
@@ -584,35 +584,35 @@ namespace C3DProTools.Navis
             foreach (ReviewRow r in list)
                 _groups.Items.Add(new ListViewItem(new[] { r.Group ? r.Name : "    " + r.Name, r.Status, r.Clashes.ToString(), r.DepthMm > 0 ? r.DepthMm.ToString("0") : "",
                     r.OtherModel, r.OtherLayer, r.MainElement, r.E.ToString("0.0"), r.N.ToString("0.0") })
-                { Tag = new RowTag { Name = r.Name, Group = r.Group }, Font = r.Group ? bold : _groups.Font, Checked = _tickedRows.Contains(r.Name) });
+                { Tag = new RowTag { Id = r.Id, Name = r.Name, Group = r.Group }, Font = r.Group ? bold : _groups.Font, Checked = _tickedRows.Contains(r.Id) });
             _groups.EndUpdate();
             _filling = false;
             ShowShown();
         }
 
         private void ShowShown() =>
-            _shownCount.Text = $"{_groups.Items.Count} of {_rows.Count} shown, {_tickedRows.Count} ticked ({_rows.Where(r => _tickedRows.Contains(r.Name)).Sum(r => r.Clashes)} clashes)";
+            _shownCount.Text = $"{_groups.Items.Count} of {_rows.Count} shown, {_tickedRows.Count} ticked ({_rows.Where(r => _tickedRows.Contains(r.Id)).Sum(r => r.Clashes)} clashes)";
 
         /// <summary>Zooms to the clicked row (and with <paramref name="isolate"/> shows only it).</summary>
         private void Look(bool isolate)
         {
             if (_groups.SelectedItems.Count != 1 || !(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
-            string name = ((RowTag)_groups.SelectedItems[0].Tag).Name;
+            var tag = (RowTag)_groups.SelectedItems[0].Tag; string name = tag.Name;
             try
             {
-                int n = ClashGrouperEngine.Show(Doc, t, name, _item1.Checked, isolate);
+                int n = ClashGrouperEngine.Show(Doc, t, tag.Id, _item1.Checked, isolate);
                 Say($"{name}: {n} item(s), main side red, other side green" + (isolate ? "; everything else hidden (Show all brings it back)." : "."));
             }
             catch (Exception ex) { C3DProLogger.Error("Clash Grouper: showing a row failed", ex); Say("Could not show it: " + ex.Message, true); }
         }
 
-        private List<string> TickedNames() => _groups.CheckedItems.Cast<ListViewItem>().Select(i => ((RowTag)i.Tag).Name).ToList();
+        private List<Guid> TickedIds() => _groups.CheckedItems.Cast<ListViewItem>().Select(i => ((RowTag)i.Tag).Id).ToList();
 
         /// <summary>The ticked groups and clashes sent as the clash package: Navisworks Import's "Import clashes" brings them in.</summary>
         private void SendToCivil()
         {
             if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
-            List<string> names = TickedNames();
+            List<Guid> names = TickedIds();
             if (names.Count == 0) { Say("Tick the groups or clashes to send (right, step 2).", true); return; }
             Cursor = Cursors.WaitCursor;
             try
@@ -634,7 +634,7 @@ namespace C3DProTools.Navis
         private void SelectItems(bool item1, bool item2)
         {
             if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
-            var names = TickedNames();
+            var names = TickedIds();
             if (names.Count == 0) { Say("Tick the groups or clashes whose items to select.", true); return; }
             ModelItemCollection items = ClashGrouperEngine.Items(t, names, item1, item2);
             Doc.CurrentSelection.CopyFrom(items);

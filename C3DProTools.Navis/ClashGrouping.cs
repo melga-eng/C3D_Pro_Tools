@@ -37,6 +37,7 @@ namespace C3DProTools.Navis
     /// <summary>One row of "Review and send" (2026-11-30, your request for more selection and filtering): a group or a single clash.</summary>
     public sealed class ReviewRow
     {
+        public Guid Id;                            // the group's or clash's own id: names can repeat (review finding)
         public string Name = "";
         public bool Group;
         public string Status = "";                 // one status, or "mixed"

@@ -405,11 +405,16 @@ public sealed class ClashMatrixFixture : AddInPlugin
             x.Add(new XElement("Click", new XAttribute("Status", Get<System.Windows.Forms.Label>("_status").Text), new XAttribute("Selected", doc.CurrentSelection.SelectedItems.Count)));
             form.ClientSize = new Size(1280, 800); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
             using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), "ClashGrouper-Review.png")); }
+            // A model hidden by the user (as the HIDE set) must stay hidden through isolate and Show all (review finding).
+            var mine = MatrixEngine.TopModels(doc).First(m => !m.RootItem.IsHidden && !doc.CurrentSelection.SelectedItems.Any(i => i.AncestorsAndSelf.Contains(m.RootItem))).RootItem;
+            doc.Models.SetHidden(new ModelItemCollection { mine }, true);
             Call("Look", true);
             int hiddenRoots = MatrixEngine.TopModels(doc).Count(m => m.RootItem.IsHidden);
             x.Add(new XElement("Isolate", new XAttribute("HiddenModels", hiddenRoots), new XAttribute("Models", MatrixEngine.TopModels(doc).Count)));
-            C3DProTools.Navis.ClashGrouperEngine.ShowAll(doc);
-            x.Add(new XElement("ShowAll", new XAttribute("HiddenModels", MatrixEngine.TopModels(doc).Count(m => m.RootItem.IsHidden))));
+            C3DProTools.Navis.ClashGrouperEngine.ClearReview(doc);
+            x.Add(new XElement("ShowAll", new XAttribute("HiddenModels", MatrixEngine.TopModels(doc).Count(m => m.RootItem.IsHidden)), new XAttribute("YourHiddenModelStillHidden", mine.IsHidden)));
+            // Two clicks on rows with ticks: the ticked ids are the rows' own (names may repeat).
+            x.Add(new XElement("TickedIds", ((System.Collections.IEnumerable)typeof(C3DProTools.Navis.FormClashGrouper).GetMethod("TickedIds", f).Invoke(form, null)).Cast<object>().Count()));
         }
         new XDocument(x).Save(report);
         return 0;
