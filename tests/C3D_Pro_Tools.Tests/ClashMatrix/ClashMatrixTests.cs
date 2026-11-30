@@ -252,6 +252,27 @@ public sealed class ClashMatrixTests : IDisposable
         Assert.Equal(new[] { names[1], names[2], names[3] }, TestNames.ForModels(names, s => s, ifc: true));
     }
 
+    // Model check (2026-11-30): copies of a network's tests with the chosen models in its place.
+    [Theory]
+    [InlineData("07 AGL Primary | B_AGL Primary vs PR-Storm Drainage [IFC] [North]", "010001-AGL", "Model check | B_010001-AGL vs PR-Storm Drainage [IFC] [North]")]
+    [InlineData("04 ICT | A_ICT vs PR-Storm Drainage [CLR 300mm]", "x", "Model check | A_x vs PR-Storm Drainage [CLR 300mm]")]
+    [InlineData("My test", "x", "Model check | x vs My test")]
+    public void A_check_test_is_named_after_its_template(string template, string label, string expected)
+    {
+        string name = ModelCheck.Name(template, label);
+        Assert.Equal(expected, name);
+        Assert.True(ModelCheck.IsCheck(name));
+        Assert.Equal(TestNames.AreaOf(template), TestNames.AreaOf(name));
+        Assert.Equal(TestNames.IsIfc(template), TestNames.IsIfc(name));
+    }
+
+    [Fact]
+    public void A_check_label_is_short()
+    {
+        Assert.Equal("010001-AGL", ModelCheck.Label(new[] { @"D:\x\AF00020136002D-C00122-JCB-ZZ-MOD-EL-XX-010001-AGL.nwc" }));
+        Assert.Equal("010001-AGL +1", ModelCheck.Label(new[] { "AF00020136002D-C00122-JCB-ZZ-MOD-EL-XX-010001-AGL.nwc", "temp model.nwd" }));
+    }
+
     [Fact]
     public void Areas_are_listed_north_central_south_then_no_area() =>
         Assert.Equal(new[] { "North", "Central", "South", "Other", "No area" },

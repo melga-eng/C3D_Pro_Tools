@@ -55,6 +55,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "ifcwindow") return IfcWindow(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "hiddenrun") return HiddenRun(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "group") return GroupTests(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "modelcheck") return ModelCheckRun(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
@@ -270,6 +271,12 @@ public sealed class ClashMatrixFixture : AddInPlugin
             }
             latest.Checked = true;   // leave the remembered choice as it was before the test
         }
+        // The model check picker (2026-11-30), as it opens.
+        using (var pick = new FormModelCheck(doc, new[] { "01 MV", "07 AGL Primary" }, "07 AGL Primary"))
+        {
+            pick.ShowInTaskbar = false; pick.Show(); System.Windows.Forms.Application.DoEvents();
+            using (var image = new Bitmap(pick.Width, pick.Height)) { pick.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), "CheckModels.png")); }
+        }
         new XDocument(x).Save(report);
         return 0;
     }
@@ -315,6 +322,34 @@ public sealed class ClashMatrixFixture : AddInPlugin
             t.Add(new XAttribute("Seconds", Math.Round(watch.Elapsed.TotalSeconds, 1)), phases);
             x.Add(t);
         }
+        new XDocument(x).Save(report);
+        return 0;
+    }
+
+    /// <summary>Model check (2026-11-30): a file from outside the project appended (as Browse does), checked like a network
+    /// (its tests for the requested areas and models choice), run, then removed.</summary>
+    int ModelCheckRun(Document doc, XElement request, string report)
+    {
+        string file = (string)request.Attribute("File"), network = (string)request.Attribute("Networks");
+        var x = new XElement("ModelCheck", new XAttribute("File", file), new XAttribute("Like", network));
+        bool appended = doc.TryAppendFile(file);
+        var roots = MatrixEngine.TopModels(doc).Where(m => string.Equals(Path.GetFullPath(m.FileName), Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase)).Select(m => m.RootItem).ToList();
+        x.Add(new XAttribute("Appended", appended), new XAttribute("Roots", roots.Count));
+        var areas = new HashSet<string>(MatrixDefinition.Keys((string)request.Attribute("Areas") ?? "*"), StringComparer.OrdinalIgnoreCase);
+        var templates = TestNames.ForModels(MatrixEngine.AllTests(doc).Where(t => TestNames.NetworkOf(t.DisplayName) == network && t.TestType != ClashTestType.Duplicate &&
+            (areas.Contains("*") || areas.Contains(TestNames.AreaOf(t.DisplayName)))), t => t.DisplayName, (string)request.Attribute("Models") == "IFC");
+        string label = ModelCheck.Label(new[] { file });
+        var ids = MatrixEngine.AddCheck(doc, roots, label, templates);
+        var checks = MatrixEngine.AllTests(doc).Where(t => ids.Contains(t.Guid)).ToList();
+        x.Add(new XAttribute("Templates", templates.Count), new XAttribute("CheckTests", ids.Count),
+            new XAttribute("SideAIsTheModel", checks.All(t => t.SelectionA.Selection.GetSelectedItems(doc).Count == 1 && roots.Contains(t.SelectionA.Selection.GetSelectedItems(doc).First()))),
+            new XAttribute("SideBWithoutTheModel", checks.All(t => !t.SelectionB.Selection.GetSelectedItems(doc).Any(i => i.AncestorsAndSelf.Any(roots.Contains)))));
+        var rows = MatrixEngine.RunTests(doc, ids);
+        x.Add(new XAttribute("Clashes", rows.Sum(r => r.Total)), new XAttribute("Errors", rows.Count(r => r.Error.Length > 0)),
+            rows.Where(r => r.Total > 0 || r.Error.Length > 0).Select(r => new XElement("Test", new XAttribute("Name", r.Test), new XAttribute("Total", r.Total), new XAttribute("Error", r.Error))));
+        int removed = MatrixEngine.RemoveCheck(doc);
+        x.Add(new XAttribute("Removed", removed), new XAttribute("CheckTestsLeft", MatrixEngine.AllTests(doc).Count(t => ModelCheck.IsCheck(t.DisplayName))),
+            new XAttribute("TestsLeft", MatrixEngine.AllTests(doc).Count));
         new XDocument(x).Save(report);
         return 0;
     }
