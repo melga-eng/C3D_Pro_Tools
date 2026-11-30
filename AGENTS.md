@@ -65,6 +65,9 @@ is allowed after the end review is clean; never push without the user asking.
 - Project rules (cover, clearances, slopes, styles) come from `C3DPro.project.json` beside the drawing, not from code.
 - Check Civil 3D API names with the `c3d-api` tools or in a drawing test before using them. Code checklist:
   `.agents/skills/civil3d-auditor/SKILL.md`.
+- Designing or reviewing a screen or a workflow: `.agents/skills/ux-heuristics/SKILL.md` (usability rules and a 0-10 score) and
+  `.agents/skills/ui-design-review/SKILL.md` (structured review; for our Windows tools use its UX, navigation, forms, wording and
+  desktop sections first).
 
 ## Builds
 
