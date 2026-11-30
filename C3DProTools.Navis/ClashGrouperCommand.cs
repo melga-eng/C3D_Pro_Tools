@@ -104,7 +104,16 @@ namespace C3DProTools.Navis
         private readonly List<CheckBox> _statuses = new List<CheckBox>();
         private readonly RadioButton _item1 = new RadioButton { Text = "Item 1", AutoSize = true, Checked = true }, _item2 = new RadioButton { Text = "Item 2", AutoSize = true };
         private readonly NumericUpDown _gap = Number(1), _span = Number(25);
-        private readonly ComboBox _groupTest = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+        private readonly ComboBox _groupTest = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, MaxDropDownItems = 25 };
+        // Review: which tests the "Clash test" list offers (2026-11-30).
+        private readonly TextBox _tFind = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 4) };
+        private readonly ComboBox _tNetwork = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 0, 4) };
+        private readonly ComboBox _tArea = new ComboBox { Width = 90, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 10, 4) };
+        private readonly ComboBox _tModels = new ComboBox { Width = 75, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 10, 4) };
+        private readonly ComboBox _tType = new ComboBox { Width = 90, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 10, 4) };
+        private readonly CheckBox _tWith = new CheckBox { Text = "With clashes only", AutoSize = true, Checked = true, Margin = new Padding(0, 3, 0, 4) };
+        private readonly Label _tCount = new Label { AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139) };
+        private const string AnyChoice = "All";
         private readonly ListView _groups = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false, BorderStyle = BorderStyle.FixedSingle };
         private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoSize = false, ForeColor = Ink, Padding = new Padding(10, 6, 10, 6), BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
         // Review filters and the rows of the test shown (2026-11-30).
@@ -300,15 +309,41 @@ namespace C3DProTools.Navis
             card.Margin = new Padding(6, 12, 12, 6);
             var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 5; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // test, find, status, size, tick
+            for (int i = 0; i < 6; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // tests filter, test, find, status, size, tick
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));                             // the list takes the rest
             for (int i = 0; i < 3; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var pick = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 6) };
+            // Which tests (2026-11-30, your request: "many clash tests and I get lost"): the test list is filtered first.
+            var tf = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, Margin = new Padding(0, 0, 0, 4), BackColor = Color.FromArgb(241, 245, 249), Padding = new Padding(8, 6, 8, 2) };
+            tf.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); tf.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+            tf.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); tf.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+            Label TL(string s) => new Label { Text = s, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink, Margin = new Padding(0, 0, 6, 4) };
+            var tHead = new Label { Text = "Which tests to review", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 0, 0, 4) };
+            tf.Controls.Add(tHead, 0, 0); tf.SetColumnSpan(tHead, 4);
+            tf.Controls.Add(TL("Find"), 0, 1); tf.Controls.Add(_tFind, 1, 1);
+            tf.Controls.Add(TL("Network"), 2, 1); tf.Controls.Add(_tNetwork, 3, 1);
+            var tRow = Row(TL("Area"), _tArea, TL("Models"), _tModels, TL("Type"), _tType, _tWith);
+            tf.Controls.Add(tRow, 0, 2); tf.SetColumnSpan(tRow, 4);
+            new ToolTip().SetToolTip(_tFind, "Words in the test name, any order: \"mv storm\".  Leave out: \"-clr\".  Wildcard: \"B_*AGL\".  Esc clears.");
+            _tFind.TextChanged += (s, e) => ShowReviewTests();
+            _tFind.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { _tFind.Clear(); e.SuppressKeyPress = true; } };
+            foreach (ComboBox c in new[] { _tNetwork, _tArea, _tModels, _tType }) c.SelectedIndexChanged += (s, e) => ShowReviewTests();
+            _tWith.CheckedChanged += (s, e) => ShowReviewTests();
+            _tModels.Items.AddRange(new object[] { "All", "Latest", "IFC" }); _tModels.SelectedIndex = 0;
+            _tType.Items.AddRange(new object[] { "All", "Hard", "Clearance" }); _tType.SelectedIndex = 0;
+            t.Controls.Add(tf);
+
+            var pick = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 5, Margin = new Padding(0, 0, 0, 6) };
             pick.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            pick.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); pick.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); pick.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pick.Controls.Add(new Label { Text = "Clash test", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 0, 10, 0) }, 0, 0);
             pick.Controls.Add(_groupTest, 1, 0);
+            // Step through the tests the filter shows, one by one.
+            Button Step(string text, int by) { var b = new Button { Text = text, Width = 30, Height = 25, Margin = new Padding(6, 0, 0, 0), FlatStyle = FlatStyle.Flat, BackColor = Color.White }; b.FlatAppearance.BorderColor = Line; b.Click += (s, e) => StepTest(by); return b; }
+            pick.Controls.Add(Step("◀", -1), 2, 0); pick.Controls.Add(Step("▶", 1), 3, 0);
+            _tCount.Margin = new Padding(8, 0, 0, 0); _tCount.Anchor = AnchorStyles.Left;
+            pick.Controls.Add(_tCount, 4, 0);
             t.Controls.Add(pick);
 
             // Filters (2026-11-30, your request): words, other side's model, status, size and depth; the list follows at once.
@@ -354,7 +389,8 @@ namespace C3DProTools.Navis
                 Secondary("All items", (s, e) => SelectItems(true, true)), Secondary("Item 1", (s, e) => SelectItems(true, false)), Secondary("Item 2", (s, e) => SelectItems(false, true))));
             t.Controls.Add(Row(Primary("Send ticked to Civil 3D", (s, e) => SendToCivil()),
                 new Label { Text = "Then in Civil 3D: Navisworks Import > Import clashes.", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 12, 0, 0) }));
-            _groupTest.SelectedIndexChanged += (s, e) => FillGroups();
+            // Rows are read again only when another test is chosen (not on every filter keystroke).
+            _groupTest.SelectedIndexChanged += (s, e) => { if (!_refilling && (_groupTest.SelectedItem as TestItem)?.Id != _shownTest) FillGroups(); };
             body.Controls.Add(t);
             return card;
         }
@@ -371,26 +407,70 @@ namespace C3DProTools.Navis
 
         public void Fill()
         {
-            Guid? current = (_groupTest.SelectedItem as TestItem)?.Id;
+            _shownTest = null;   // a full refresh re-reads the shown test (it may have changed in Clash Detective; review finding)
             _all.Clear();
-            _groupTest.Items.Clear();
             foreach (ClashTest t in ClashGrouperEngine.Tests(Doc))
-            {
-                int n = ClashGrouperEngine.Results(t).Count;
-                _all.Add(new TestItem(t, n));
-                _groupTest.Items.Add(new TestItem(t, n));
-            }
+                _all.Add(new TestItem(t, ClashGrouperEngine.Results(t).Count));
             _ticked.IntersectWith(_all.Select(x => x.Id));   // a test deleted in Navisworks is no longer ticked
             ShowTests();
-            int at = _groupTest.Items.Cast<TestItem>().ToList().FindIndex(x => x.Id == current);
-            if (_groupTest.Items.Count > 0) _groupTest.SelectedIndex = at >= 0 ? at : 0;
-            else FillGroups();
+            // The review filter's choices come from the tests themselves (networks and areas in their names).
+            Refill(_tNetwork, _all.Select(x => ClashMatrix.TestNames.NetworkOf(x.Name)));
+            Refill(_tArea, ClashMatrix.TestNames.AreasInOrder(_all.Select(x => ClashMatrix.TestNames.AreaOf(x.Name))), keepOrder: true);
+            ShowReviewTests();
+        }
+
+        private bool _refilling;
+        private void Refill(ComboBox box, IEnumerable<string> values, bool keepOrder = false)
+        {
+            string keep = box.SelectedItem as string;
+            var list = values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!keepOrder) list = list.OrderBy(v => v, StringComparer.OrdinalIgnoreCase).ToList();
+            _refilling = true;
+            box.Items.Clear(); box.Items.Add(AnyChoice);
+            foreach (string v in list) box.Items.Add(v);
+            int at = keep == null ? -1 : box.Items.IndexOf(keep);
+            box.SelectedIndex = at > 0 ? at : 0;
+            _refilling = false;
+        }
+
+        /// <summary>Fills the "Clash test" list with the tests the review filters let through; the test shown stays when it still passes.</summary>
+        private void ShowReviewTests()
+        {
+            if (_refilling) return;
+            Guid? current = (_groupTest.SelectedItem as TestItem)?.Id;
+            string net = _tNetwork.SelectedItem as string, area = _tArea.SelectedItem as string, models = _tModels.SelectedItem as string, type = _tType.SelectedItem as string;
+            var shown = _all.Where(x =>
+                (!_tWith.Checked || x.Count > 0) &&
+                ClashGrouping.TestMatches(x.Name, _tFind.Text) &&
+                (net == null || net == AnyChoice || ClashMatrix.TestNames.NetworkOf(x.Name).Equals(net, StringComparison.OrdinalIgnoreCase)) &&
+                (area == null || area == AnyChoice || ClashMatrix.TestNames.AreaOf(x.Name).Equals(area, StringComparison.OrdinalIgnoreCase)) &&
+                (models == null || models == "All" || (models == "IFC") == ClashMatrix.TestNames.IsIfc(x.Name)) &&
+                (type == null || type == "All" || (type == "Clearance") == x.Clearance)).ToList();
+            _refilling = true;
+            _groupTest.BeginUpdate();
+            _groupTest.Items.Clear();
+            foreach (TestItem ti in shown) _groupTest.Items.Add(ti);
+            _groupTest.EndUpdate();
+            _refilling = false;
+            _tCount.Text = $"{shown.Count} of {_all.Count} tests";
+            int at = shown.FindIndex(x => x.Id == current);
+            if (shown.Count == 0) { _groupTest.SelectedIndex = -1; _groupTest.Text = ""; FillGroups(); }
+            else if (at >= 0) { _groupTest.SelectedIndex = at; }
+            else _groupTest.SelectedIndex = 0;
+        }
+
+        /// <summary>The previous or next test of the filtered list.</summary>
+        private void StepTest(int by)
+        {
+            if (_groupTest.Items.Count == 0) return;
+            int i = _groupTest.SelectedIndex < 0 ? 0 : _groupTest.SelectedIndex + by;
+            _groupTest.SelectedIndex = Math.Max(0, Math.Min(_groupTest.Items.Count - 1, i));
         }
 
         private sealed class TestItem
         {
-            public readonly string Name; public readonly int Count; public readonly Guid Id;
-            public TestItem(ClashTest t, int n) { Name = t.DisplayName; Count = n; Id = t.Guid; }
+            public readonly string Name; public readonly int Count; public readonly Guid Id; public readonly bool Clearance;
+            public TestItem(ClashTest t, int n) { Name = t.DisplayName; Count = n; Id = t.Guid; Clearance = t.TestType == ClashTestType.Clearance; }
             public override string ToString() => $"{Name}   ({Count} clashes)";
         }
 
@@ -509,6 +589,7 @@ namespace C3DProTools.Navis
                 try { if (bar != null) NavisApp.EndProgress(); } catch (Exception) { }
                 Cursor = Cursors.Default;
             }
+            _shownTest = null;   // the tests were regrouped: read the shown test's rows again
             Fill();
             string first = runs.FirstOrDefault(r => string.IsNullOrEmpty(r.Error))?.Test;
             for (int i = 0; i < _groupTest.Items.Count; i++) if (((TestItem)_groupTest.Items[i]).Name == first) _groupTest.SelectedIndex = i;
@@ -524,15 +605,19 @@ namespace C3DProTools.Navis
                 ClashTest t = Find(ti);
                 if (t != null && ClashGrouperEngine.Undo(Doc, t)) n++;
             }
+            _shownTest = null;
             Fill();
             Say(n == 0 ? "Nothing to undo for the ticked tests (only the last grouping in this session can be undone)." : $"{n} test(s) put back as they were before the last grouping.", n == 0);
         }
 
         /// <summary>Reads the chosen test's groups and clashes (models, layers, depth, place), then shows them through the filters.</summary>
+        private Guid? _shownTest;   // the test whose rows are in the list
+
         private void FillGroups()
         {
             _rows = new List<ReviewRow>();
             _tickedRows.Clear();
+            _shownTest = (_groupTest.SelectedItem as TestItem)?.Id;
             if (_groupTest.SelectedItem is TestItem ti && Find(ti) is ClashTest t)
             {
                 Cursor = Cursors.WaitCursor;
