@@ -1,10 +1,10 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net48</TargetFramework><PlatformTarget>x64</PlatformTarget><LangVersion>latest</LangVersion><UseWindowsForms>true</UseWindowsForms><Navisworks2026Dir>C:\Program Files\Autodesk\Navisworks Manage 2026\</Navisworks2026Dir></PropertyGroup>
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net48</TargetFramework><PlatformTarget>x64</PlatformTarget><LangVersion>latest</LangVersion><DefineConstants>$(DefineConstants);FIXTURE</DefineConstants><UseWindowsForms>true</UseWindowsForms><Navisworks2026Dir>C:\Program Files\Autodesk\Navisworks Manage 2026\</Navisworks2026Dir></PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\..\C3DProTools.Navis\ClashMatrix\**\*.cs" Exclude="..\..\..\C3DProTools.Navis\ClashMatrix\ClashMatrixCommand.cs" Link="ClashMatrix\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\..\..\Shared\C3DProLogger.cs" Link="Shared\C3DProLogger.cs" />
     <!-- Clash Grouper (2026-11-30 speed fix): grouped in the same background run as the clash tests. -->
-    <Compile Include="..\..\..\C3DProTools.Navis\ClashGrouping.cs;..\..\..\C3DProTools.Navis\ClashGrouperEngine.cs;..\..\..\C3DProTools.Navis\NavisExtractor.cs;..\..\..\Shared\NavisLinkProtocol.cs;..\..\..\Shared\WordSearch.cs" />
+    <Compile Include="..\..\..\C3DProTools.Navis\ClashGrouperCommand.cs;..\..\..\C3DProTools.Navis\ClashGrouping.cs;..\..\..\C3DProTools.Navis\ClashGrouperEngine.cs;..\..\..\C3DProTools.Navis\NavisExtractor.cs;..\..\..\Shared\NavisLinkProtocol.cs;..\..\..\Shared\WordSearch.cs" />
     <Reference Include="Autodesk.Navisworks.ComApi"><HintPath>$(Navisworks2026Dir)Autodesk.Navisworks.ComApi.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Autodesk.Navisworks.Interop.ComApi"><HintPath>$(Navisworks2026Dir)Autodesk.Navisworks.Interop.ComApi.dll</HintPath><Private>false</Private><EmbedInteropTypes>false</EmbedInteropTypes></Reference>
     <EmbeddedResource Include="..\..\..\C3DProTools.Navis\ClashMatrix\Templates\KSIA-Central.tsv" LogicalName="ClashMatrix.KSIA-Central.tsv" />

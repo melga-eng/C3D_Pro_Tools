@@ -94,6 +94,28 @@ namespace C3D_Pro_Tools.Tests
             Assert.Throws<OperationCanceledException>(() => ClashGrouping.Group(clashes, new[] { 0, 0, 0 }, new GroupingOptions(), null, () => true));
         }
 
+        // Review and send filters (2026-11-30): every condition must hold.
+        [Fact]
+        public void Review_filter_takes_words_model_status_size_and_depth()
+        {
+            ReviewRow Row(string name, string status, int n, double depth, string model, string layer) =>
+                new ReviewRow { Name = name, Status = status, Statuses = new HashSet<string> { status }, Clashes = n, DepthMm = depth, OtherModels = new List<string> { model }, OtherModel = model, OtherLayer = layer, MainElement = "AGL-PRI-12" };
+            var a = Row("New 01 - AGL-PRI-12 - 14 clashes", "New", 14, 120, "SW-FCC-ZZ-MOD-IF-XX-000101.nwc", "C-STRM-PIPE");
+            var b = Row("Clash17", "Active", 1, 4, "AF-JCB-ZZ-MOD-EL-XX-048492-N3.nwc", "E-AGL-SEC");
+            Assert.True(new ReviewFilter { Text = "strm 000101" }.Matches(a));
+            Assert.False(new ReviewFilter { Text = "-fcc" }.Matches(a));
+            Assert.True(new ReviewFilter { OtherModel = "af-jcb-zz-mod-el-xx-048492-n3.nwc" }.Matches(b));
+            Assert.False(new ReviewFilter { OtherModel = "AF-JCB-ZZ-MOD-EL-XX-048492-N3.nwc" }.Matches(a));
+            Assert.False(new ReviewFilter { Statuses = new HashSet<string> { "New" } }.Matches(b));
+            Assert.False(new ReviewFilter { MinClashes = 2 }.Matches(b));
+            Assert.True(new ReviewFilter { MinDepthMm = 50 }.Matches(a));
+            Assert.False(new ReviewFilter { MinDepthMm = 50 }.Matches(b));
+            Assert.True(new ReviewFilter().Matches(b));
+            Assert.Equal("JCB 048492-N3", ReviewFilter.ShortModel("AF00020136002D-C00002-JCB-ZZ-MOD-EL-XX-048492-N3.nwc"));
+            Assert.Equal("FCC 000101", ReviewFilter.ShortModel("SW00020136002C-C00110-FCC-ZZ-MOD-IF-XX-000101.nwc"));
+            Assert.Equal("Pond-Works-3D-Solids.nwc", ReviewFilter.ShortModel("Pond-Works-3D-Solids.nwc"));
+        }
+
         [Fact]
         public void Connected_sets_are_the_same_as_comparing_every_pair()
         {

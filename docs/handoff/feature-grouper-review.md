@@ -1,0 +1,4 @@
+Branch: feature/grouper-review, merged to main.
+Changed: Clash Grouper Review and send (your request 2026-11-30, steps 1-2): Find (words, -exclude, *), Other side model, Status, At least N clashes, Deeper than X mm; columns Depth mm, Other side model (short), layer, main element, E, N; click a header to sort; Tick Shown / Groups shown / None (rows hidden by a filter are unticked); click a row: select, main red / other green, zoom; double-click: only it shown; Show all. Window wider.
+Checked: clash-matrix-test -Operation review on the real-model NWF copy, AGL Primary vs Secondary [IFC] [North], 18,531 clashes / 1,466 rows: read 3.8 s, filters 317 / 1,433 / 1,352 shown, deepest first 401 mm, click selected 14 items, isolate hid 58 of 60 models, Show all 0 hidden; screenshot; unit tests for the filter and short names.
+Not checked: clicking in your own Navisworks (the zoom itself is a Navisworks command, not visible headless).

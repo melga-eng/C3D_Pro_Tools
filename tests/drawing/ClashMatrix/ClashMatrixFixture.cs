@@ -56,6 +56,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "hiddenrun") return HiddenRun(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "group") return GroupTests(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "modelcheck") return ModelCheckRun(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "review") return ReviewWindow(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
@@ -353,6 +354,72 @@ public sealed class ClashMatrixFixture : AddInPlugin
         new XDocument(x).Save(report);
         return 0;
     }
+
+    /// <summary>Clash Grouper "Review and send" (2026-11-30): runs and groups the test named by Sets, then in the real window:
+    /// rows read, filters, sort by depth, click to look, double-click to isolate, Show all.</summary>
+    int ReviewWindow(Document doc, XElement request, string report)
+    {
+        string testName = (string)request.Attribute("Sets");
+        var asRun = new XElement(request); asRun.SetAttributeValue("Operation", "runtests");
+        MatrixOperations.Execute(doc, asRun);
+        var test = MatrixEngine.AllTests(doc).First(t => t.DisplayName == testName);
+        var x = new XElement("Review", new XAttribute("Test", testName));
+        var g = C3DProTools.Navis.ClashGrouperEngine.Group(doc, test, true, new C3DProTools.Navis.GroupingOptions());
+        x.Add(new XAttribute("Clashes", g.Clashes), new XAttribute("Groups", g.Groups));
+        BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic;
+        using (var form = new C3DProTools.Navis.FormClashGrouper())
+        {
+            form.ShowInTaskbar = false; form.Show();
+            T Get<T>(string name) => (T)typeof(C3DProTools.Navis.FormClashGrouper).GetField(name, f).GetValue(form);
+            void Call(string name, params object[] a) => typeof(C3DProTools.Navis.FormClashGrouper).GetMethod(name, f).Invoke(form, a);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            form.Fill();
+            var pick = Get<System.Windows.Forms.ComboBox>("_groupTest");
+            for (int i = 0; i < pick.Items.Count; i++) if (pick.Items[i].ToString().StartsWith(testName)) pick.SelectedIndex = i;
+            System.Windows.Forms.Application.DoEvents();
+            var list = Get<System.Windows.Forms.ListView>("_groups");
+            string Count() => Get<System.Windows.Forms.Label>("_shownCount").Text;
+            x.Add(new XElement("Read", new XAttribute("Seconds", Math.Round(watch.Elapsed.TotalSeconds, 1)), new XAttribute("Shown", Count())));
+            var models = Get<System.Windows.Forms.ComboBox>("_otherModel");
+            x.Add(new XElement("OtherModels", models.Items.Cast<object>().Skip(1).Select(m => new XElement("Model", m))));
+            Get<System.Windows.Forms.NumericUpDown>("_minClashes").Value = 20; x.Add(new XElement("AtLeast20", Count()));
+            Get<System.Windows.Forms.NumericUpDown>("_minClashes").Value = 0;
+            if (models.Items.Count > 1) { models.SelectedIndex = 1; x.Add(new XElement("OneModel", new XAttribute("Model", models.Items[1]), Count())); models.SelectedIndex = 0; }
+            Get<System.Windows.Forms.NumericUpDown>("_minDepth").Value = 50; x.Add(new XElement("Deeper50", Count()));
+            Get<System.Windows.Forms.NumericUpDown>("_minDepth").Value = 0;
+            Get<System.Windows.Forms.TextBox>("_find").Text = "-zzzz"; x.Add(new XElement("FindExclude", Count()));
+            Get<System.Windows.Forms.TextBox>("_find").Text = "";
+            // Sort by depth, deepest first (as a click on the Depth header, twice).
+            typeof(C3DProTools.Navis.FormClashGrouper).GetField("_sortColumn", f).SetValue(form, 3);
+            typeof(C3DProTools.Navis.FormClashGrouper).GetField("_sortAscending", f).SetValue(form, false);
+            Call("ApplyFilter");
+            var depths = list.Items.Cast<System.Windows.Forms.ListViewItem>().Take(5).Select(i => i.SubItems[3].Text).ToList();
+            x.Add(new XElement("DeepestFirst", string.Join(", ", depths)));
+            // Tick shown, then the count.
+            Type rowTag = typeof(C3DProTools.Navis.FormClashGrouper).GetNestedType("RowTag", BindingFlags.NonPublic);
+            Call("TickRows", Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(rowTag, typeof(bool)), GetType().GetMethod(nameof(Always), BindingFlags.Static | BindingFlags.NonPublic).MakeGenericMethod(rowTag)));
+            x.Add(new XElement("TickedShown", Count()));
+            // Click the deepest row; then double-click (isolate); then Show all.
+            list.Items[0].Selected = true; System.Windows.Forms.Application.DoEvents();
+            Call("Look", false);
+            x.Add(new XElement("Click", new XAttribute("Status", Get<System.Windows.Forms.Label>("_status").Text), new XAttribute("Selected", doc.CurrentSelection.SelectedItems.Count)));
+            form.ClientSize = new Size(1280, 800); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+            using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), "ClashGrouper-Review.png")); }
+            // A model hidden by the user (as the HIDE set) must stay hidden through isolate and Show all (review finding).
+            var mine = MatrixEngine.TopModels(doc).First(m => !m.RootItem.IsHidden && !doc.CurrentSelection.SelectedItems.Any(i => i.AncestorsAndSelf.Contains(m.RootItem))).RootItem;
+            doc.Models.SetHidden(new ModelItemCollection { mine }, true);
+            Call("Look", true);
+            int hiddenRoots = MatrixEngine.TopModels(doc).Count(m => m.RootItem.IsHidden);
+            x.Add(new XElement("Isolate", new XAttribute("HiddenModels", hiddenRoots), new XAttribute("Models", MatrixEngine.TopModels(doc).Count)));
+            C3DProTools.Navis.ClashGrouperEngine.ClearReview(doc);
+            x.Add(new XElement("ShowAll", new XAttribute("HiddenModels", MatrixEngine.TopModels(doc).Count(m => m.RootItem.IsHidden)), new XAttribute("YourHiddenModelStillHidden", mine.IsHidden)));
+            // Two clicks on rows with ticks: the ticked ids are the rows' own (names may repeat).
+            x.Add(new XElement("TickedIds", ((System.Collections.IEnumerable)typeof(C3DProTools.Navis.FormClashGrouper).GetMethod("TickedIds", f).Invoke(form, null)).Cast<object>().Count()));
+        }
+        new XDocument(x).Save(report);
+        return 0;
+    }
+    static bool Always<T>(T row) => true;
 
     int RunWindow(Document doc, XElement request, string report)
     {

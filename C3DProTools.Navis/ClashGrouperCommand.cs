@@ -20,9 +20,11 @@ namespace C3DProTools.Navis
     /// "group", tests ("*" or names joined by |), statuses ("New,Active,Reviewed"), connect gap m, largest span m, main side
     /// ("1" or "2"), report file.
     /// </summary>
+#if !FIXTURE   // the background test compiles this window without registering a second Clash Grouper add-in
     [Plugin("C3DProTools.ClashGrouper", "C3DPro", DisplayName = "Clash Grouper", ToolTip = "Group clashes by connected elements, area and status")]
     // Not on the Add-ins tab (the C3D Pro tab opens the window); kept as an add-in so background tests can run it with arguments.
     [AddInPlugin(AddInLocation.None)]
+#endif
     public class ClashGrouperCommand : AddInPlugin
     {
         private static FormClashGrouper _form;
@@ -105,6 +107,18 @@ namespace C3DProTools.Navis
         private readonly ComboBox _groupTest = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
         private readonly ListView _groups = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false, BorderStyle = BorderStyle.FixedSingle };
         private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoSize = false, ForeColor = Ink, Padding = new Padding(10, 6, 10, 6), BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
+        // Review filters and the rows of the test shown (2026-11-30).
+        private readonly TextBox _find = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 4) };
+        private readonly ComboBox _otherModel = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 0, 4) };
+        private readonly List<CheckBox> _reviewStatuses = new List<CheckBox>();
+        private readonly NumericUpDown _minClashes = new NumericUpDown { Minimum = 0, Maximum = 100000, Width = 60, TextAlign = HorizontalAlignment.Right, Margin = new Padding(0, 0, 4, 4) };
+        private readonly NumericUpDown _minDepth = new NumericUpDown { Minimum = 0, Maximum = 100000, Width = 70, TextAlign = HorizontalAlignment.Right, Margin = new Padding(0, 0, 4, 4) };
+        private readonly Label _shownCount = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 0, 0, 4) };
+        private List<ReviewRow> _rows = new List<ReviewRow>();
+        private readonly HashSet<Guid> _tickedRows = new HashSet<Guid>();   // by id: two rows may share a name (review finding)
+        private int _sortColumn = -1;
+        private bool _sortAscending = true, _filling;
+        private const string AnyModel = "(any model)";
 
         public FormClashGrouper()
         {
@@ -113,13 +127,13 @@ namespace C3DProTools.Navis
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 9f);
             BackColor = Page;
-            ClientSize = new Size(1100, 760);
+            ClientSize = new Size(1280, 800);   // wider for the review columns (2026-11-30)
             MinimumSize = new Size(900, 740);   // the test list keeps at least ~8 rows
             StartPosition = FormStartPosition.CenterScreen;
 
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(0), Margin = new Padding(0) };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));   // review gets more room for its columns (2026-11-30)
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
@@ -265,6 +279,7 @@ namespace C3DProTools.Navis
             rules.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             rules.Controls.Add(new Label { Text = "Main side (the network you change)", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink }, 0, 0);
             _item1.Margin = new Padding(0, 3, 10, 3); _item2.Margin = new Padding(0, 3, 0, 3);
+            _item1.CheckedChanged += (s, e) => FillGroups();   // main and other side swap in the review columns
             FlowLayoutPanel sides = Row(_item1, _item2);
             sides.WrapContents = false;
             rules.Controls.Add(sides, 1, 0);
@@ -285,11 +300,9 @@ namespace C3DProTools.Navis
             card.Margin = new Padding(6, 12, 12, 6);
             var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < 5; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // test, find, status, size, tick
+            t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));                             // the list takes the rest
+            for (int i = 0; i < 3; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var pick = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 6) };
             pick.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -297,14 +310,45 @@ namespace C3DProTools.Navis
             pick.Controls.Add(new Label { Text = "Clash test", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 0, 10, 0) }, 0, 0);
             pick.Controls.Add(_groupTest, 1, 0);
             t.Controls.Add(pick);
-            t.Controls.Add(Row(new Label { Text = "Tick:", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 0, 8, 4) },
-                Link("Groups", () => TickRows(r => r.Group)), Link("Everything", () => TickRows(r => true)), Link("None", () => TickRows(r => false))));
 
-            _groups.Columns.Add("Group or clash", 360);
-            _groups.Columns.Add("Status", 90);
-            _groups.Columns.Add("Clashes", 70, HorizontalAlignment.Right);
-            _groups.Resize += (s, e) => { int w = _groups.ClientSize.Width - 160 - 4; if (w > 120) _groups.Columns[0].Width = w; };
+            // Filters (2026-11-30, your request): words, other side's model, status, size and depth; the list follows at once.
+            var f = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, Margin = new Padding(0, 0, 0, 2) };
+            f.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); f.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            f.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); f.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            Label L(string s) => new Label { Text = s, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ink, Margin = new Padding(0, 0, 6, 4) };
+            f.Controls.Add(L("Find"), 0, 0); f.Controls.Add(_find, 1, 0);
+            f.Controls.Add(L("Other side"), 2, 0); f.Controls.Add(_otherModel, 3, 0);
+            t.Controls.Add(f);
+            new ToolTip().SetToolTip(_find, "Words in any order, in the name, status, elements, model or layer: \"storm 600\".  Leave out: \"-jcb\".  Wildcard: \"CMH-9*\".  Esc clears.");
+            var statusRow = Row(L("Status"));
+            foreach (string s in new[] { "New", "Active", "Reviewed", "Approved", "Resolved" })
+            {
+                var c = new CheckBox { Text = s, AutoSize = true, Checked = s != "Resolved" && s != "Approved", Margin = new Padding(0, 0, 10, 2) };
+                c.CheckedChanged += (o, e) => ApplyFilter();
+                _reviewStatuses.Add(c); statusRow.Controls.Add(c);
+            }
+            t.Controls.Add(statusRow);
+            t.Controls.Add(Row(L("At least"), _minClashes, L("clashes"), new Label { Width = 12 }, L("Deeper than"), _minDepth, L("mm")));
+            t.Controls.Add(Row(new Label { Text = "Tick:", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 0, 8, 4) },
+                Link("Shown", () => TickRows(r => true)), Link("Groups shown", () => TickRows(r => r.Group)), Link("None", () => TickRows(r => false)),
+                new Label { Width = 10 }, _shownCount));
+            _find.TextChanged += (s, e) => ApplyFilter();
+            _find.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { _find.Clear(); e.SuppressKeyPress = true; } };
+            _otherModel.SelectedIndexChanged += (s, e) => ApplyFilter();
+            _minClashes.ValueChanged += (s, e) => ApplyFilter();
+            _minDepth.ValueChanged += (s, e) => ApplyFilter();
+
+            foreach (var (head, width, right) in new[] { ("Group or clash", 250, false), ("Status", 70, false), ("Clashes", 58, true), ("Depth mm", 66, true), ("Other side model", 200, false),
+                         ("Other side layer", 150, false), ("Main element", 160, false), ("E", 90, true), ("N", 90, true) })
+                _groups.Columns.Add(head, width, right ? HorizontalAlignment.Right : HorizontalAlignment.Left);
+            _groups.ColumnClick += (s, e) => { _sortAscending = e.Column == _sortColumn ? !_sortAscending : e.Column == 0 || e.Column == 1 || e.Column >= 4; _sortColumn = e.Column; ApplyFilter(); };
+            // Click a row to look at it in the model; double-click to see only it (Show all brings everything back).
+            _groups.SelectedIndexChanged += (s, e) => { if (!_filling && _groups.SelectedItems.Count == 1) BeginInvoke((Action)(() => Look(false))); };
+            _groups.DoubleClick += (s, e) => Look(true);
+            _groups.ItemChecked += (s, e) => { if (_filling) return; Guid n = ((RowTag)e.Item.Tag).Id; if (e.Item.Checked) _tickedRows.Add(n); else _tickedRows.Remove(n); ShowShown(); };
             t.Controls.Add(_groups);
+            t.Controls.Add(Row(new Label { Text = "Click a row to zoom to it (red: main side, green: other side); double-click to see only it.", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 4, 8, 0) },
+                Link("Show all", () => { ClashGrouperEngine.ClearReview(Doc); Say("What the review hid is shown again and its colours are off; models you hid yourself stay hidden."); })));
 
             t.Controls.Add(Row(new Label { Text = "Select in the model:", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 12, 8, 0) },
                 Secondary("All items", (s, e) => SelectItems(true, true)), Secondary("Item 1", (s, e) => SelectItems(true, false)), Secondary("Item 2", (s, e) => SelectItems(false, true))));
@@ -350,7 +394,7 @@ namespace C3DProTools.Navis
             public override string ToString() => $"{Name}   ({Count} clashes)";
         }
 
-        private sealed class RowTag { public string Name; public bool Group; }
+        private sealed class RowTag { public Guid Id; public string Name; public bool Group; }
 
         private ClashTest Find(TestItem ti) => ClashGrouperEngine.Tests(Doc).FirstOrDefault(t => t.Guid == ti.Id);
 
@@ -392,7 +436,18 @@ namespace C3DProTools.Navis
         /// <summary>The ticked tests, shown or hidden by the search, in the model's order.</summary>
         private List<TestItem> Ticked() => _all.Where(x => _ticked.Contains(x.Id)).ToList();
 
-        private void TickRows(Func<RowTag, bool> on) { foreach (ListViewItem i in _groups.Items) i.Checked = on((RowTag)i.Tag); }
+        private void TickRows(Func<RowTag, bool> on)
+        {
+            _filling = true;   // one count at the end, not one per row (thousands of single clashes)
+            foreach (ListViewItem i in _groups.Items)
+            {
+                var tag = (RowTag)i.Tag; bool tick = on(tag);
+                i.Checked = tick;
+                if (tick) _tickedRows.Add(tag.Id); else _tickedRows.Remove(tag.Id);
+            }
+            _filling = false;
+            ShowShown();
+        }
 
         private bool Options(out GroupingOptions o)
         {
@@ -473,35 +528,91 @@ namespace C3DProTools.Navis
             Say(n == 0 ? "Nothing to undo for the ticked tests (only the last grouping in this session can be undone)." : $"{n} test(s) put back as they were before the last grouping.", n == 0);
         }
 
+        /// <summary>Reads the chosen test's groups and clashes (models, layers, depth, place), then shows them through the filters.</summary>
         private void FillGroups()
         {
-            _groups.BeginUpdate();
-            _groups.Items.Clear();
+            _rows = new List<ReviewRow>();
+            _tickedRows.Clear();
             if (_groupTest.SelectedItem is TestItem ti && Find(ti) is ClashTest t)
             {
-                var bold = new Font(_groups.Font, FontStyle.Bold);
-                foreach (SavedItem s in t.Children)
-                {
-                    List<ClashResult> rs = s is GroupItem g ? g.Children.OfType<ClashResult>().ToList() : s is ClashResult r ? new List<ClashResult> { r } : new List<ClashResult>();
-                    string status = rs.Select(x => x.Status.ToString()).Distinct().Count() == 1 ? rs[0].Status.ToString() : rs.Count == 0 ? "" : "mixed";
-                    var item = new ListViewItem(new[] { s is GroupItem ? s.DisplayName : "    " + s.DisplayName, status, rs.Count.ToString() })
-                    {
-                        Tag = new RowTag { Name = s.DisplayName, Group = s is GroupItem },
-                        Font = s is GroupItem ? bold : _groups.Font,
-                    };
-                    _groups.Items.Add(item);
-                }
+                Cursor = Cursors.WaitCursor;
+                try { _rows = ClashGrouperEngine.ReviewRows(Doc, t, _item1.Checked); }
+                catch (Exception ex) { C3DProLogger.Error("Clash Grouper: reading the review rows failed", ex); Say("Reading the test's clashes failed: " + ex.Message, true); }
+                finally { Cursor = Cursors.Default; }
             }
-            _groups.EndUpdate();
+            // The other side's models of this test, for the drop-down (kept when still there).
+            string keep = _otherModel.SelectedItem as string;
+            _filling = true;
+            _otherModel.Items.Clear();
+            _otherModel.Items.Add(AnyModel);
+            foreach (string m in _rows.SelectMany(r => r.OtherModels).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(m => m, StringComparer.OrdinalIgnoreCase)) _otherModel.Items.Add(m);
+            int at = keep == null ? -1 : _otherModel.Items.IndexOf(keep);
+            _otherModel.SelectedIndex = at > 0 ? at : 0;
+            _filling = false;
+            ApplyFilter();
         }
 
-        private List<string> TickedNames() => _groups.CheckedItems.Cast<ListViewItem>().Select(i => ((RowTag)i.Tag).Name).ToList();
+        /// <summary>Shows the rows the filters let through, sorted by the clicked column. A row hidden by the filters is unticked,
+        /// so Select and Send only ever take rows you can see.</summary>
+        private void ApplyFilter()
+        {
+            if (_filling) return;
+            var filter = new ReviewFilter
+            {
+                Text = _find.Text,
+                Statuses = new HashSet<string>(_reviewStatuses.Where(c => c.Checked).Select(c => c.Text), StringComparer.OrdinalIgnoreCase),
+                OtherModel = _otherModel.SelectedItem is string m && m != AnyModel ? m : "",
+                MinClashes = (int)_minClashes.Value,
+                MinDepthMm = (double)_minDepth.Value,
+            };
+            IEnumerable<ReviewRow> shown = _rows.Where(filter.Matches);
+            if (_sortColumn >= 0)
+            {
+                Func<ReviewRow, IComparable> key = _sortColumn switch
+                {
+                    1 => r => r.Status, 2 => r => r.Clashes, 3 => r => r.DepthMm, 4 => r => r.OtherModel, 5 => r => r.OtherLayer, 6 => r => r.MainElement, 7 => r => r.E, 8 => r => r.N,
+                    _ => r => r.Name,
+                };
+                shown = _sortAscending ? shown.OrderBy(key) : shown.OrderByDescending(key);
+            }
+            var list = shown.ToList();
+            _tickedRows.IntersectWith(list.Select(r => r.Id));
+            _filling = true;
+            _groups.BeginUpdate();
+            _groups.Items.Clear();
+            var bold = new Font(_groups.Font, FontStyle.Bold);
+            foreach (ReviewRow r in list)
+                _groups.Items.Add(new ListViewItem(new[] { r.Group ? r.Name : "    " + r.Name, r.Status, r.Clashes.ToString(), r.DepthMm > 0 ? r.DepthMm.ToString("0") : "",
+                    r.OtherModel, r.OtherLayer, r.MainElement, r.E.ToString("0.0"), r.N.ToString("0.0") })
+                { Tag = new RowTag { Id = r.Id, Name = r.Name, Group = r.Group }, Font = r.Group ? bold : _groups.Font, Checked = _tickedRows.Contains(r.Id) });
+            _groups.EndUpdate();
+            _filling = false;
+            ShowShown();
+        }
+
+        private void ShowShown() =>
+            _shownCount.Text = $"{_groups.Items.Count} of {_rows.Count} shown, {_tickedRows.Count} ticked ({_rows.Where(r => _tickedRows.Contains(r.Id)).Sum(r => r.Clashes)} clashes)";
+
+        /// <summary>Zooms to the clicked row (and with <paramref name="isolate"/> shows only it).</summary>
+        private void Look(bool isolate)
+        {
+            if (_groups.SelectedItems.Count != 1 || !(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
+            var tag = (RowTag)_groups.SelectedItems[0].Tag; string name = tag.Name;
+            try
+            {
+                int n = ClashGrouperEngine.Show(Doc, t, tag.Id, _item1.Checked, isolate);
+                Say($"{name}: {n} item(s), main side red, other side green" + (isolate ? "; everything else hidden (Show all brings it back)." : "."));
+            }
+            catch (Exception ex) { C3DProLogger.Error("Clash Grouper: showing a row failed", ex); Say("Could not show it: " + ex.Message, true); }
+        }
+
+        private List<Guid> TickedIds() => _groups.CheckedItems.Cast<ListViewItem>().Select(i => ((RowTag)i.Tag).Id).ToList();
 
         /// <summary>The ticked groups and clashes sent as the clash package: Navisworks Import's "Import clashes" brings them in.</summary>
         private void SendToCivil()
         {
             if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
-            List<string> names = TickedNames();
+            List<Guid> names = TickedIds();
             if (names.Count == 0) { Say("Tick the groups or clashes to send (right, step 2).", true); return; }
             Cursor = Cursors.WaitCursor;
             try
@@ -523,7 +634,7 @@ namespace C3DProTools.Navis
         private void SelectItems(bool item1, bool item2)
         {
             if (!(_groupTest.SelectedItem is TestItem ti) || Find(ti) is not ClashTest t) return;
-            var names = TickedNames();
+            var names = TickedIds();
             if (names.Count == 0) { Say("Tick the groups or clashes whose items to select.", true); return; }
             ModelItemCollection items = ClashGrouperEngine.Items(t, names, item1, item2);
             Doc.CurrentSelection.CopyFrom(items);
