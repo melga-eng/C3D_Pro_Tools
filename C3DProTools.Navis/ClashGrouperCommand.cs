@@ -407,6 +407,7 @@ namespace C3DProTools.Navis
 
         public void Fill()
         {
+            _shownTest = null;   // a full refresh re-reads the shown test (it may have changed in Clash Detective; review finding)
             _all.Clear();
             foreach (ClashTest t in ClashGrouperEngine.Tests(Doc))
                 _all.Add(new TestItem(t, ClashGrouperEngine.Results(t).Count));
