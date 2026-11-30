@@ -53,6 +53,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "finish") return FinishCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "runwindow") return RunWindow(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "ifcwindow") return IfcWindow(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "hiddenrun") return HiddenRun(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
@@ -269,6 +270,20 @@ public sealed class ClashMatrixFixture : AddInPlugin
             latest.Checked = true;   // leave the remembered choice as it was before the test
         }
         new XDocument(x).Save(report);
+        return 0;
+    }
+
+    /// <summary>Codex review 2026-11-30: hidden items are left out of clash tests. Hides the HIDE set (as the user does), runs the
+    /// requested tests, and reports whether the HIDE set is hidden again afterwards.</summary>
+    int HiddenRun(Document doc, XElement request, string report)
+    {
+        var hide = doc.SelectionSets.RootItem.Children.OfType<SelectionSet>().FirstOrDefault(s => s.DisplayName == "HIDE") ?? throw new InvalidOperationException("No HIDE set");
+        var items = hide.GetSelectedItems(doc).ToList();
+        doc.Models.SetHidden(items, true);
+        var asRun = new XElement(request); asRun.SetAttributeValue("Operation", "runtests");
+        var run = MatrixOperations.Execute(doc, asRun);
+        run.Add(new XAttribute("HideItems", items.Count), new XAttribute("HiddenAfter", items.Count(i => i.IsHidden)));
+        new XDocument(run).Save(report);
         return 0;
     }
 

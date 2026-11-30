@@ -424,6 +424,7 @@ namespace C3DProTools.Navis.ClashMatrix
                     Say($"{(stopped ? "Stopped after" : "Ran")} {rows.Count} test(s) in {(took.TotalMinutes >= 1 ? $"{took.TotalMinutes:0} min" : $"{took.TotalSeconds:0} s")}: " +
                         $"{rows.Sum(r => r.Total)} clashes, {rows.Sum(r => r.New)} new." +
                         (problems > 0 ? $"  {problems} test(s) could not run (red rows)." : "") +
+                        (rows.Any(r => r.ShownForRun > 0) ? $"  {rows.Count(r => r.ShownForRun > 0)} test(s) use hidden models: shown for the run, hidden again." : "") +
                         "  Review them in Clash Detective; save the model (Ctrl+S) to keep the results.", problems > 0);
                 }
             }

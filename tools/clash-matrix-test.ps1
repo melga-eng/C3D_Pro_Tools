@@ -4,7 +4,7 @@ param(
     [string]$NwfName = 'KSIA-Central Dry Networks-Clash Matrix.nwf',
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
     # acceptance (Codex's full check) or runtests (the Run Clash Tests window's run: -Networks '04 ICT;01 MV', or '*')
-    [ValidateSet('acceptance','runtests','runwindow','ifcwindow','dumpsets','editfileset')][string]$Operation = 'acceptance',
+    [ValidateSet('acceptance','runtests','runwindow','ifcwindow','hiddenrun','dumpsets','editfileset')][string]$Operation = 'acceptance',
     [string]$Networks = '*',
     # runtests: areas from NWC Organizer test names ('North;Central'), '*' = all
     [string]$Areas = '*',

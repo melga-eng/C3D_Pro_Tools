@@ -45,7 +45,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 var rows = MatrixEngine.RunTests(doc, chosen);
                 return new XElement("Run", new XAttribute("Tests", rows.Count), new XAttribute("Errors", rows.Count(r => r.Error.Length > 0)),
                     rows.Select(r => new XElement("Test", new XAttribute("Name", r.Test), new XAttribute("Network", r.Network), new XAttribute("Type", r.Type),
-                        new XAttribute("Total", r.Total), new XAttribute("New", r.New), new XAttribute("Seconds", Math.Round(r.Seconds, 1)), new XAttribute("Error", r.Error))));
+                        new XAttribute("Total", r.Total), new XAttribute("New", r.New), new XAttribute("Seconds", Math.Round(r.Seconds, 1)), new XAttribute("ShownForRun", r.ShownForRun), new XAttribute("Error", r.Error))));
             }
             MatrixEngine.RequireProject(doc, project);
             var matrix = MatrixWorkbook.Read(workbook);

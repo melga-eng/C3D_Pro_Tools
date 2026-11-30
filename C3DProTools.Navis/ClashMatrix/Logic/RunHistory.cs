@@ -13,6 +13,8 @@ namespace C3DProTools.Navis.ClashMatrix
         public string Test { get; set; } = "";
         public string Type { get; set; } = "";
         public double ToleranceMm { get; set; }
+        /// <summary>Hidden items (HIDE set) shown for this test's run and hidden again: hidden items are left out of clash tests.</summary>
+        public int ShownForRun { get; set; }
         public int Total { get; set; }
         public int New { get; set; }
         public int Active { get; set; }
