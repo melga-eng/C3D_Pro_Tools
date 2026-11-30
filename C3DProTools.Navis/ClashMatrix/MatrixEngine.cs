@@ -512,7 +512,14 @@ namespace C3DProTools.Navis.ClashMatrix
                     progress?.Invoke(rows.Count, ids.Count, test.DisplayName);
                     if (test.SelectionA.Selection.GetSelectedItems(doc).Count == 0) throw new InvalidOperationException("Side A finds nothing: its search set is empty or missing.");
                     if (test.SelectionB.Selection.GetSelectedItems(doc).Count == 0) throw new InvalidOperationException("Side B finds nothing: its search set is empty or missing.");
-                    data.TestsRunTest(test);
+                    // Clash Detective leaves hidden items out (Autodesk: "Hidden items are not included in a clash test"). A model in
+                    // the HIDE set is still in its tests (JCB models for the IFC tests, 2026-11-30 review): shown for the run, hidden again.
+                    var hidden = test.SelectionA.Selection.GetSelectedItems(doc).Concat(test.SelectionB.Selection.GetSelectedItems(doc))
+                        .SelectMany(i => i.AncestorsAndSelf).Where(i => i.IsHidden).Distinct().ToList();
+                    if (hidden.Count > 0) doc.Models.SetHidden(hidden, false);
+                    try { data.TestsRunTest(test); }
+                    finally { if (hidden.Count > 0) doc.Models.SetHidden(hidden, true); }
+                    row.ShownForRun = hidden.Count;
                     test = data.ResolveGuid(id) as ClashTest ?? throw new InvalidOperationException("The test could not be read back after running.");
                     foreach (var r in Results(test))
                     {

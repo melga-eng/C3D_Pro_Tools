@@ -52,6 +52,8 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "editcases") return EditCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "finish") return FinishCases(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "runwindow") return RunWindow(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "ifcwindow") return IfcWindow(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "hiddenrun") return HiddenRun(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
@@ -241,6 +243,50 @@ public sealed class ClashMatrixFixture : AddInPlugin
     /// The Run Clash Tests window as the user drives it (2026-11-27): tick the requested networks, press Run tests, read the
     /// results table and the status line, save a picture of the window.
     /// </summary>
+    /// <summary>Latest / IFC choice (2026-11-30): shown for an NWC Organizer NWF with [IFC] tests; the same networks and areas pick
+    /// the [IFC] copies in IFC mode. Reads the window's own Chosen() and count line; nothing is run or saved.</summary>
+    int IfcWindow(Document doc, XElement request, string report)
+    {
+        var x = new XElement("IfcWindow");
+        BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic;
+        using (var form = new FormClashRun())
+        {
+            form.ShowInTaskbar = false; form.Show(); form.Fill(); System.Windows.Forms.Application.DoEvents();
+            T Get<T>(string field) => (T)typeof(FormClashRun).GetField(field, f).GetValue(form);
+            var nets = Get<System.Windows.Forms.CheckedListBox>("_networks");
+            for (int i = 0; i < nets.Items.Count; i++) nets.SetItemChecked(i, nets.Items[i].ToString().StartsWith("01 MV"));
+            foreach (var box in Get<System.Windows.Forms.FlowLayoutPanel>("_areas").Controls.OfType<System.Windows.Forms.CheckBox>()) box.Checked = box.Text == "Central";
+            var ifc = Get<System.Windows.Forms.RadioButton>("_ifc"); var latest = Get<System.Windows.Forms.RadioButton>("_latest");
+            x.Add(new XAttribute("ChoiceShown", Get<System.Windows.Forms.FlowLayoutPanel>("_modelsRow").Visible), new XAttribute("MvItem", nets.Items.Cast<object>().First(o => o.ToString().StartsWith("01 MV")).ToString()));
+            foreach (var mode in new[] { latest, ifc })
+            {
+                mode.Checked = true; System.Windows.Forms.Application.DoEvents();
+                var chosen = (List<ClashTest>)typeof(FormClashRun).GetMethod("Chosen", f).Invoke(form, null);
+                x.Add(new XElement("Mode", new XAttribute("Name", mode.Text), new XAttribute("Count", Get<System.Windows.Forms.Label>("_count").Text),
+                    chosen.Select(t => new XElement("Test", t.DisplayName))));
+                form.ClientSize = new Size(1100, 720); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+                using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), "RunClashTests-" + (mode == ifc ? "IFC" : "Latest") + ".png")); }
+            }
+            latest.Checked = true;   // leave the remembered choice as it was before the test
+        }
+        new XDocument(x).Save(report);
+        return 0;
+    }
+
+    /// <summary>Codex review 2026-11-30: hidden items are left out of clash tests. Hides the HIDE set (as the user does), runs the
+    /// requested tests, and reports whether the HIDE set is hidden again afterwards.</summary>
+    int HiddenRun(Document doc, XElement request, string report)
+    {
+        var hide = doc.SelectionSets.RootItem.Children.OfType<SelectionSet>().FirstOrDefault(s => s.DisplayName == "HIDE") ?? throw new InvalidOperationException("No HIDE set");
+        var items = hide.GetSelectedItems(doc).ToList();
+        doc.Models.SetHidden(items, true);
+        var asRun = new XElement(request); asRun.SetAttributeValue("Operation", "runtests");
+        var run = MatrixOperations.Execute(doc, asRun);
+        run.Add(new XAttribute("HideItems", items.Count), new XAttribute("HiddenAfter", items.Count(i => i.IsHidden)));
+        new XDocument(run).Save(report);
+        return 0;
+    }
+
     int RunWindow(Document doc, XElement request, string report)
     {
         var nets = new HashSet<string>(MatrixDefinition.Keys((string)request.Attribute("Networks") ?? "*"), StringComparer.OrdinalIgnoreCase);

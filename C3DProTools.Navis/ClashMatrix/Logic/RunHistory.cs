@@ -13,6 +13,8 @@ namespace C3DProTools.Navis.ClashMatrix
         public string Test { get; set; } = "";
         public string Type { get; set; } = "";
         public double ToleranceMm { get; set; }
+        /// <summary>Hidden items (HIDE set) shown for this test's run and hidden again: hidden items are left out of clash tests.</summary>
+        public int ShownForRun { get; set; }
         public int Total { get; set; }
         public int New { get; set; }
         public int Active { get; set; }
@@ -96,6 +98,21 @@ namespace C3DProTools.Navis.ClashMatrix
             string area = n.Substring(open + 2, n.Length - open - 3).Trim();
             // Letters only: the Central matrix's own "[CLR 300mm]" tag is a clearance, not an area.
             return area.Length == 0 || !area.All(char.IsLetter) ? NoArea : area;
+        }
+
+        /// <summary>NWC Organizer tags the IFC copy of a test (2026-11-30, your request): "01 MV | B_MV vs PR-AGL Secondary [IFC] [Central]".
+        /// It tests the JCB (IFC) proposed-utility models instead of the FCC (latest) ones. Only tests whose models differ get a copy.</summary>
+        public const string IfcTag = " [IFC]";
+        public static bool IsIfc(string name) => (name ?? "").IndexOf(IfcTag, StringComparison.Ordinal) >= 0;
+
+        /// <summary>The tests to run for latest models (every test without [IFC]) or for IFC models (each test's [IFC] copy when it
+        /// has one, otherwise the test itself: a utility with no JCB model uses its FCC model, your rule 2026-11-30).</summary>
+        public static List<T> ForModels<T>(IEnumerable<T> tests, Func<T, string> name, bool ifc)
+        {
+            var all = tests.ToList();
+            if (!ifc) return all.Where(t => !IsIfc(name(t))).ToList();
+            var copied = new HashSet<string>(all.Select(name).Where(IsIfc).Select(n => n.Replace(IfcTag, "")), StringComparer.Ordinal);
+            return all.Where(t => IsIfc(name(t)) || !copied.Contains(name(t))).ToList();
         }
 
         /// <summary>Areas in project order (North, Central, South), then any others, then <see cref="NoArea"/>.</summary>

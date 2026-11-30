@@ -37,13 +37,15 @@ namespace C3DProTools.Navis.ClashMatrix
                 bool hard = (bool?)settings.Attribute("Hard") ?? true, clearance = (bool?)settings.Attribute("Clearance") ?? true;
                 // Areas from NWC Organizer test names ("[North]"); "*" or nothing runs every area, as the window does with one area.
                 var areas = new HashSet<string>(MatrixDefinition.Keys((string)settings.Attribute("Areas") ?? "*"), StringComparer.OrdinalIgnoreCase);
-                var chosen = MatrixEngine.AllTests(doc).Where(t => (nets.Contains("*") || nets.Contains(TestNames.NetworkOf(t.DisplayName))) &&
+                var picked = MatrixEngine.AllTests(doc).Where(t => (nets.Contains("*") || nets.Contains(TestNames.NetworkOf(t.DisplayName))) &&
                                                                    (areas.Contains("*") || areas.Count == 0 || areas.Contains(TestNames.AreaOf(t.DisplayName))) &&
-                                                                   t.TestType != Autodesk.Navisworks.Api.Clash.ClashTestType.Duplicate && (t.TestType == Autodesk.Navisworks.Api.Clash.ClashTestType.Clearance ? clearance : hard)).Select(t => t.Guid).ToList();
+                                                                   t.TestType != Autodesk.Navisworks.Api.Clash.ClashTestType.Duplicate && (t.TestType == Autodesk.Navisworks.Api.Clash.ClashTestType.Clearance ? clearance : hard));
+                // Models="IFC": each test's [IFC] copy where it has one (as the window's IFC choice); default latest models.
+                var chosen = TestNames.ForModels(picked, t => t.DisplayName, (string)settings.Attribute("Models") == "IFC").Select(t => t.Guid).ToList();
                 var rows = MatrixEngine.RunTests(doc, chosen);
                 return new XElement("Run", new XAttribute("Tests", rows.Count), new XAttribute("Errors", rows.Count(r => r.Error.Length > 0)),
                     rows.Select(r => new XElement("Test", new XAttribute("Name", r.Test), new XAttribute("Network", r.Network), new XAttribute("Type", r.Type),
-                        new XAttribute("Total", r.Total), new XAttribute("New", r.New), new XAttribute("Seconds", Math.Round(r.Seconds, 1)), new XAttribute("Error", r.Error))));
+                        new XAttribute("Total", r.Total), new XAttribute("New", r.New), new XAttribute("Seconds", Math.Round(r.Seconds, 1)), new XAttribute("ShownForRun", r.ShownForRun), new XAttribute("Error", r.Error))));
             }
             MatrixEngine.RequireProject(doc, project);
             var matrix = MatrixWorkbook.Read(workbook);

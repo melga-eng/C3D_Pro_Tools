@@ -30,6 +30,12 @@ namespace C3DProTools.Navis.ClashMatrix
         private readonly FlowLayoutPanel _areas = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         private readonly Label _areasLabel = new Label { Text = "Areas", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 12, 0, 4) };
         private HashSet<string> _savedAreas;
+        // Latest (FCC) or IFC (JCB) proposed-utility models (2026-11-30, your request); shown only when the model has [IFC] tests.
+        private readonly RadioButton _latest = new RadioButton { Text = "Latest (FCC)", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 12, 0) };
+        private readonly RadioButton _ifc = new RadioButton { Text = "IFC (JCB)", AutoSize = true, Margin = new Padding(0) };
+        private readonly Label _modelsLabel = new Label { Text = "Proposed utility models", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 12, 0, 4) };
+        private readonly ToolTip _tip = new ToolTip();
+        private FlowLayoutPanel _modelsRow;
         private readonly Label _count = new Label { AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f), Margin = new Padding(0, 12, 0, 0) };
         private readonly Label _model = new Label { AutoSize = true, ForeColor = Color.FromArgb(203, 213, 225), Margin = new Padding(0, 4, 0, 0) };
         private readonly DataGridView _results = new DataGridView
@@ -106,6 +112,7 @@ namespace C3DProTools.Navis.ClashMatrix
             _networks.ItemCheck += (s, e) => BeginInvoke((Action)ShowCount);
             _hard.CheckedChanged += (s, e) => ShowCount();
             _clearance.CheckedChanged += (s, e) => ShowCount();
+            _ifc.CheckedChanged += (s, e) => ShowCount();
             Activated += (s, e) =>
             {
                 if (_busy || NavisApp.ActiveDocument == null) return;
@@ -168,7 +175,7 @@ namespace C3DProTools.Navis.ClashMatrix
             TableLayoutPanel card = Card("1", "Choose and run", "Tick the networks you changed. Each network runs its tests against everything else.", new Padding(12, 12, 6, 6), out TableLayoutPanel t);
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 7; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < 9; i++) t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 4) };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -179,9 +186,17 @@ namespace C3DProTools.Navis.ClashMatrix
             t.Controls.Add(_networks);
             t.Controls.Add(_areasLabel);
             t.Controls.Add(_areas);
+            // One line each (label, then choices), so the network list keeps its height with the models choice shown.
+            _modelsLabel.Text = "Models"; _modelsLabel.Margin = new Padding(0, 1, 12, 0);
+            _modelsRow = Row(_modelsLabel, _latest, _ifc);
+            _modelsRow.Margin = new Padding(0, 10, 0, 0);
+            t.Controls.Add(_modelsRow);
+            _tip.SetToolTip(_latest, "Shop drawing models (FCC). A JCB model is used only in areas with no FCC model of it.");
+            _tip.SetToolTip(_ifc, "IFC models (JCB) where they exist, FCC otherwise. Runs the tests marked [IFC].");
 
-            t.Controls.Add(new Label { Text = "Test types", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 12, 0, 4) });
-            t.Controls.Add(Row(_hard, _clearance));
+            var types = Row(new Label { Text = "Tests", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 1, 12, 0) }, _hard, _clearance);
+            types.Margin = new Padding(0, 10, 0, 0);
+            t.Controls.Add(types);
             t.Controls.Add(_count);
             _run = new Button { Text = "Run tests", AutoSize = true, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(16, 6, 16, 6), Margin = new Padding(0, 10, 0, 0), Font = new Font("Segoe UI Semibold", 10.5f) };
             _run.FlatAppearance.BorderSize = 0;
@@ -301,8 +316,10 @@ namespace C3DProTools.Navis.ClashMatrix
             _model.Text = "Model: " + (string.IsNullOrEmpty(Doc.FileName) ? "(not saved)" : Path.GetFileName(Doc.FileName)) + $"   ·   {_tests.Count} clash tests";
             _networks.Items.Clear();
             foreach (var g in _tests.GroupBy(t => TestNames.NetworkOf(t.DisplayName), StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key == TestNames.Other ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
-                _networks.Items.Add(new NetworkItem { Name = g.Key, Tests = g.Count() }, ticked.Contains(g.Key));
+                _networks.Items.Add(new NetworkItem { Name = g.Key, Tests = g.Count(t => !TestNames.IsIfc(t.DisplayName)) }, ticked.Contains(g.Key));
             FillAreas();
+            bool anyIfc = _tests.Any(t => TestNames.IsIfc(t.DisplayName));
+            _modelsRow.Visible = anyIfc;
             ShowCount();
             ShowMissing();
             if (say) Say(_tests.Count == 0
@@ -341,22 +358,27 @@ namespace C3DProTools.Navis.ClashMatrix
         private List<ClashTest> Chosen()
         {
             var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
-            return _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType != ClashTestType.Duplicate &&
-                                     (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked)).ToList();
+            var picked = _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType != ClashTestType.Duplicate &&
+                                           (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked));
+            return TestNames.ForModels(picked, t => t.DisplayName, IfcChosen);
         }
 
         /// <summary>Duplicates tests of the ticked networks: never run here (review finding), only counted.</summary>
         private int DuplicatesLeftOut()
         {
             var nets = new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
-            return _tests.Count(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType == ClashTestType.Duplicate);
+            return TestNames.ForModels(_tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType == ClashTestType.Duplicate),
+                t => t.DisplayName, IfcChosen).Count;
         }
+
+        /// <summary>IFC models chosen; false when the model has no [IFC] tests (the choice is hidden then).</summary>
+        private bool IfcChosen => _ifc.Checked && _modelsRow != null && _modelsRow.Visible;
 
         private void ShowCount()
         {
             int n = Chosen().Count;
             int dup = DuplicatesLeftOut();
-            _count.Text = (n == 0 ? "No tests chosen" : $"{n} test(s) will run") + (dup > 0 ? $"  ({dup} Duplicates test(s) left out: run them in Clash Detective)" : "");
+            _count.Text = (n == 0 ? "No tests chosen" : $"{n} test(s) will run" + (_modelsRow != null && _modelsRow.Visible ? (IfcChosen ? " on IFC models" : " on latest models") : "")) + (dup > 0 ? $"  ({dup} Duplicates test(s) left out: run them in Clash Detective)" : "");
             if (_run != null) _run.Enabled = n > 0 && !_busy;
         }
 
@@ -402,6 +424,7 @@ namespace C3DProTools.Navis.ClashMatrix
                     Say($"{(stopped ? "Stopped after" : "Ran")} {rows.Count} test(s) in {(took.TotalMinutes >= 1 ? $"{took.TotalMinutes:0} min" : $"{took.TotalSeconds:0} s")}: " +
                         $"{rows.Sum(r => r.Total)} clashes, {rows.Sum(r => r.New)} new." +
                         (problems > 0 ? $"  {problems} test(s) could not run (red rows)." : "") +
+                        (rows.Any(r => r.ShownForRun > 0) ? $"  {rows.Count(r => r.ShownForRun > 0)} test(s) use hidden models: shown for the run, hidden again." : "") +
                         "  Review them in Clash Detective; save the model (Ctrl+S) to keep the results.", problems > 0);
                 }
             }
@@ -577,6 +600,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 XElement x = XDocument.Load(SettingsPath).Root;
                 _hard.Checked = (bool?)x.Attribute("Hard") ?? true;
                 _clearance.Checked = (bool?)x.Attribute("Clearance") ?? true;
+                if ((string)x.Attribute("Models") == "IFC") _ifc.Checked = true;
                 foreach (string n in ((string)x.Attribute("Networks") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) nets.Add(n);
                 _savedAreas = new HashSet<string>(((string)x.Attribute("Areas") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
             }
@@ -589,7 +613,7 @@ namespace C3DProTools.Navis.ClashMatrix
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
-                new XDocument(new XElement("ClashRun", new XAttribute("Hard", _hard.Checked), new XAttribute("Clearance", _clearance.Checked),
+                new XDocument(new XElement("ClashRun", new XAttribute("Hard", _hard.Checked), new XAttribute("Clearance", _clearance.Checked), new XAttribute("Models", _ifc.Checked ? "IFC" : "Latest"),
                     new XAttribute("Networks", string.Join(";", _networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name))),
                     new XAttribute("Areas", string.Join(";", _areas.Controls.OfType<CheckBox>().Where(c => c.Checked).Select(c => c.Text))))).Save(SettingsPath);
             }
