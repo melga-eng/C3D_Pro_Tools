@@ -58,6 +58,7 @@ public sealed class ClashMatrixFixture : AddInPlugin
             if ((string)request.Attribute("Operation") == "modelcheck") return ModelCheckRun(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "review") return ReviewWindow(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "testfilter") return TestFilter(doc, request, args[2]);
+            if ((string)request.Attribute("Operation") == "multisend") return MultiSend(doc, request, args[2]);
             if ((string)request.Attribute("Operation") == "editfileset") { new XDocument(EditFileSet(doc)).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") == "dumpsets") { new XDocument(DumpSets(doc, (string)request.Attribute("Sets") ?? "")).Save(args[2]); return 0; }
             if ((string)request.Attribute("Operation") != "acceptance") { new XDocument(MatrixOperations.Execute(doc, request)).Save(args[2]); return 0; }
@@ -421,6 +422,43 @@ public sealed class ClashMatrixFixture : AddInPlugin
         return 0;
     }
     static bool Always<T>(T row) => true;
+
+    /// <summary>Several clash tests reviewed and sent together (2026-11-30): tests found with "storm", "All tests shown", tick shown,
+    /// Send: the package holds one area per ticked row, from every test, each element once.</summary>
+    int MultiSend(Document doc, XElement request, string report)
+    {
+        var asRun = new XElement(request); asRun.SetAttributeValue("Operation", "runtests");
+        MatrixOperations.Execute(doc, asRun);
+        var x = new XElement("MultiSend");
+        BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic;
+        using (var form = new C3DProTools.Navis.FormClashGrouper())
+        {
+            form.ShowInTaskbar = false; form.Show(); form.Fill(); System.Windows.Forms.Application.DoEvents();
+            T Get<T>(string name) => (T)typeof(C3DProTools.Navis.FormClashGrouper).GetField(name, f).GetValue(form);
+            void Call(string name, params object[] a) => typeof(C3DProTools.Navis.FormClashGrouper).GetMethod(name, f).Invoke(form, a);
+            Get<System.Windows.Forms.TextBox>("_tFind").Text = (string)request.Attribute("Sets");
+            var list = Get<System.Windows.Forms.ComboBox>("_groupTest");
+            x.Add(new XElement("Tests", new XAttribute("Count", Get<System.Windows.Forms.Label>("_tCount").Text), list.Items.Cast<object>().Select(o => new XElement("T", o.ToString()))));
+            list.SelectedIndex = 0; System.Windows.Forms.Application.DoEvents();   // "All N tests shown"
+            var rows = (System.Collections.IList)typeof(C3DProTools.Navis.FormClashGrouper).GetField("_rows", f).GetValue(form);
+            var lv = Get<System.Windows.Forms.ListView>("_groups");
+            x.Add(new XElement("AllRows", new XAttribute("Rows", rows.Count), new XAttribute("TestColumnWidth", lv.Columns[1].Width), new XAttribute("Shown", Get<System.Windows.Forms.Label>("_shownCount").Text)));
+            Type rowTag = typeof(C3DProTools.Navis.FormClashGrouper).GetNestedType("RowTag", BindingFlags.NonPublic);
+            Call("TickRows", Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(rowTag, typeof(bool)), GetType().GetMethod(nameof(Always), BindingFlags.Static | BindingFlags.NonPublic).MakeGenericMethod(rowTag)));
+            int ticked = lv.CheckedItems.Count;
+            Call("SendToCivil");
+            var package = C3DProTools.NavisLink.NavisClashPackage.Load();
+            x.Add(new XElement("Sent", new XAttribute("Ticked", ticked), new XAttribute("Areas", package.ClashAreas.Count),
+                new XAttribute("TestsInPackage", package.ClashAreas.Select(a => a.Test).Distinct().Count()),
+                new XAttribute("Elements", package.Elements.Count), new XAttribute("Status", Get<System.Windows.Forms.Label>("_status").Text)));
+            form.ClientSize = new Size(1280, 800); form.PerformLayout(); System.Windows.Forms.Application.DoEvents();
+            using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height)); image.Save(Path.Combine(Path.GetDirectoryName(report), "ClashGrouper-MultiTest.png")); }
+            list.SelectedIndex = 1; System.Windows.Forms.Application.DoEvents();
+            x.Add(new XElement("OneTest", new XAttribute("Test", list.SelectedItem?.ToString()), new XAttribute("TestColumnWidth", lv.Columns[1].Width), new XAttribute("Rows", rows.Count)));
+        }
+        new XDocument(x).Save(report);
+        return 0;
+    }
 
     /// <summary>Clash Grouper review: the clash TESTS filtered (2026-11-30, your correction): find, network, area, models, type,
     /// with clashes only; the "Clash test" list shows only what passes.</summary>

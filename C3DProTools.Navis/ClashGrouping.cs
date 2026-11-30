@@ -38,6 +38,8 @@ namespace C3DProTools.Navis
     public sealed class ReviewRow
     {
         public Guid Id;                            // the group's or clash's own id: names can repeat (review finding)
+        public Guid TestId;                        // its clash test (the list can hold several tests, 2026-11-30)
+        public string Test = "";
         public string Name = "";
         public bool Group;
         public string Status = "";                 // one status, or "mixed"
@@ -64,7 +66,7 @@ namespace C3DProTools.Navis
             (Statuses == null || r.Statuses.Overlaps(Statuses)) &&
             (OtherModel.Length == 0 || r.OtherModels.Contains(OtherModel, StringComparer.OrdinalIgnoreCase)) &&
             r.Clashes >= MinClashes && r.DepthMm >= MinDepthMm &&
-            (string.IsNullOrWhiteSpace(Text) || C3DProTools.Shared.WordSearch.Matches(string.Join(" ", r.Name, r.Status, r.MainElement, r.OtherModel, string.Join(" ", r.OtherModels), r.OtherLayer), Text));
+            (string.IsNullOrWhiteSpace(Text) || C3DProTools.Shared.WordSearch.Matches(string.Join(" ", r.Name, r.Test, r.Status, r.MainElement, r.OtherModel, string.Join(" ", r.OtherModels), r.OtherLayer), Text));
 
         /// <summary>A model file name as the list shows it: "AF00020136002D-C00002-JCB-ZZ-MOD-EL-XX-048492-N3.nwc" is "JCB 048492-N3";
         /// a name without the KSIA pattern is kept.</summary>

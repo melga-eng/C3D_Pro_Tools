@@ -61,6 +61,9 @@ Tests always run on copies.
 
 - Latest / IFC models (Navisworks, your request 2026-11-30): proposed utilities come as FCC (shop drawings, latest) and JCB (IFC). Per area, an FCC model replaces the JCB model with the same document number; JCB fills only areas without FCC and is hidden when FCC replaces it everywhere. NWC Organizer adds `[IFC]` copies of the tests whose models differ; Run Clash Tests gets a Latest / IFC choice (IFC uses FCC where no JCB exists). Branches `feature/clash-ifc-models` (here and in NwcOrganizer). **In progress.**
 
+- Split pipe (your report 2026-11-30): fails sometimes, you suspect pipes whose part list is not in the drawing. And you want it as
+  a command: run it, pick the pipe, pick the split points, done. Not started.
+
 - Missing tests in NWC Organizer NWFs (found 2026-11-30, before the model check): 252 of 725 tests per build are skipped because NWC Organizer only puts whole model files in tests, matched by file name. Existing utilities (wet, dry, fuel, unknown), enabling works, pavement and MET Systems JCB sit inside combined models (Enabling Works As-Built.nwd, GEO 000066.nwd) or are not in the NWF, so nothing is clashed against them. Fix: those sides search inside the models (Source file / layer, as the matrix sets do in Run Clash Tests). Not started.
 
 - Model check (Navisworks, your request 2026-11-30, next after Latest / IFC): Run Clash Tests "Check a model…": browse to any file (also outside the project folders) or pick a model in the NWF; it is clashed against everything else in the NWF (hard + 300 mm clearance, one test per network / utility) in a "Model check" folder, kept until "Remove check". Built 2026-11-30 (Check models… in Run Clash Tests): your 010001 model checked like 07 AGL Primary on the real-model NWF copy, 45 tests, 467 clashes, removed again; needs your try.

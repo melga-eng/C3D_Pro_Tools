@@ -242,7 +242,7 @@ namespace C3DProTools.Navis
                 var others = rs.Select(c => item1Main ? c.Item2 : c.Item1).Where(i => i != null).ToList();
                 var row = new ReviewRow
                 {
-                    Id = s.Guid, Name = s.DisplayName, Group = s is GroupItem, Clashes = rs.Count,
+                    Id = s.Guid, TestId = test.Guid, Test = test.DisplayName, Name = s.DisplayName, Group = s is GroupItem, Clashes = rs.Count,
                     MainElement = Few(rs.Select(c => item1Main ? c.Item1 : c.Item2).Where(i => i != null).Select(i => ClashGrouping.BaseName(i.DisplayName))),
                     OtherModels = others.Select(Model).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                     OtherLayer = Few(others.Select(Layer)),
@@ -349,12 +349,20 @@ namespace C3DProTools.Navis
         public static NavisLink.NavisResponse Send(Document doc, ClashTest test, IEnumerable<string> names, bool item1Main) =>
             Send(doc, test, IdsOf(test, names), item1Main);
 
-        public static NavisLink.NavisResponse Send(Document doc, ClashTest test, IEnumerable<Guid> ids, bool item1Main)
+        public static NavisLink.NavisResponse Send(Document doc, ClashTest test, IEnumerable<Guid> ids, bool item1Main) =>
+            Send(doc, new[] { (test, ids) }, item1Main);
+
+        /// <summary>Several tests in one package (2026-11-30, your request): one area per group or clash, named with its test;
+        /// an element clashing in two tests is sent once.</summary>
+        public static NavisLink.NavisResponse Send(Document doc, IEnumerable<(ClashTest test, IEnumerable<Guid> ids)> chosenTests, bool item1Main)
         {
             double toMetres = NavisExtractor.ToMetres(doc.Units);
-            var chosen = new HashSet<Guid>(ids ?? Enumerable.Empty<Guid>());
             var items = new ModelItemCollection();
+            var seen = new HashSet<ModelItem>();
             var areas = new List<NavisLink.NavisClashArea>();
+            foreach (var (test, ids) in chosenTests)
+            {
+            var chosen = new HashSet<Guid>(ids ?? Enumerable.Empty<Guid>());
             foreach (SavedItem s in test.Children)
             {
                 if (!chosen.Contains(s.Guid)) continue;
@@ -370,7 +378,7 @@ namespace C3DProTools.Navis
                 foreach (ClashResult c in rs)
                 {
                     ModelItem other = item1Main ? c.Item2 : c.Item1;
-                    if (other != null) items.Add(other);
+                    if (other != null && seen.Add(other)) items.Add(other);
                     // The clash point, not the result's box: that box covers both whole elements, so a long duct made a 24 x 40 m
                     // area of clashes 6 m apart (test 04, 2026-11-22). Civil 3D adds the margin round the points.
                     Point3D p = c.Center;
@@ -380,6 +388,7 @@ namespace C3DProTools.Navis
                 }
                 a.Z = z / rs.Count;
                 areas.Add(a);
+            }
             }
             NavisLink.NavisResponse package = NavisExtractor.ReadItems(doc, items);
             package.ClashAreas = areas;
