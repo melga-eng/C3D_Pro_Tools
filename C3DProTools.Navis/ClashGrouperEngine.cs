@@ -43,8 +43,11 @@ namespace C3DProTools.Navis
 
         private static ModelItem MainItem(ClashResult r, bool item1) => item1 ? r.Item1 : r.Item2;
 
-        public static TestGrouping Group(Document doc, ClashTest test, bool item1Main, GroupingOptions o)
+        /// <param name="progress">What is being done and how far (0 to 1), for the progress bar.</param>
+        /// <param name="cancelled">True when the user pressed Cancel: the test is then left exactly as it was.</param>
+        public static TestGrouping Group(Document doc, ClashTest test, bool item1Main, GroupingOptions o, Action<string, double> progress = null, Func<bool> cancelled = null)
         {
+            void Stop() { if (cancelled?.Invoke() == true) throw new OperationCanceledException("Grouping stopped; the test was left as it was."); }
             var report = new TestGrouping { Test = test.DisplayName };
             double toMetres = NavisExtractor.ToMetres(doc.Units);
             List<ClashResult> results = Results(test);
@@ -66,17 +69,27 @@ namespace C3DProTools.Navis
             var points = new List<ClashPoint>();
             for (int k = 0; k < results.Count; k++)
             {
+                if (k % 200 == 0) { progress?.Invoke($"{test.DisplayName}: reading clash {k + 1:N0} of {results.Count:N0}", 0.4 * k / results.Count); Stop(); }
                 ClashResult r = results[k];
                 ModelItem main = MainItem(r, item1Main);
                 if (main == null) { report.Skipped++; continue; }
                 Point3D c = r.Center;
                 points.Add(new ClashPoint { Index = k, Status = r.Status.ToString(), X = c.X * toMetres, Y = c.Y * toMetres, Z = c.Z * toMetres, Element = Add(main) });
             }
+            progress?.Invoke($"{test.DisplayName}: finding the pieces between the clashes", 0.4);
+            int pieces = 0;
             foreach (ModelItem near in NearbyMainPieces(test, item1Main, points, o, toMetres))
+            {
                 Add(near);
+                if (++pieces % 100 == 0) { progress?.Invoke($"{test.DisplayName}: reading pieces between the clashes ({elements.Count:N0} elements)", 0.5); Stop(); }
+            }
 
-            int[] sets = ClashGrouping.ConnectedSets(elements, o.ConnectGap);
-            List<List<int>> groups = ClashGrouping.Group(points, sets, o);
+            progress?.Invoke($"{test.DisplayName}: connecting {elements.Count:N0} elements", 0.6);
+            int[] sets = ClashGrouping.ConnectedSets(elements, o.ConnectGap, cancelled);
+            progress?.Invoke($"{test.DisplayName}: grouping {points.Count:N0} clashes", 0.7);
+            List<List<int>> groups = ClashGrouping.Group(points, sets, o, (d, n) => progress?.Invoke($"{test.DisplayName}: grouping clash {d:N0} of {n:N0}", 0.7 + 0.15 * d / Math.Max(1, n)), cancelled);
+            Stop();
+            progress?.Invoke($"{test.DisplayName}: writing {groups.Count:N0} groups", 0.9);
 
             // The test written back: the new groups, then every clash not grouped, as it was (old groups discarded).
             ClashTest copy = (ClashTest)test.CreateCopy();
@@ -139,6 +152,25 @@ namespace C3DProTools.Navis
             catch (Exception) { yield break; }
             double reach = o.MaxSpan + o.ConnectGap;
             double minX = points.Min(p => p.X) - reach, maxX = points.Max(p => p.X) + reach, minY = points.Min(p => p.Y) - reach, maxY = points.Max(p => p.Y) + reach;
+            // Clash points in reach-sized cells (2026-11-30: every piece was checked against every clash point).
+            var cells = new Dictionary<(long, long), List<ClashPoint>>();
+            foreach (ClashPoint p in points)
+            {
+                var key = ((long)Math.Floor(p.X / reach), (long)Math.Floor(p.Y / reach));
+                if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<ClashPoint>();
+                list.Add(p);
+            }
+            bool AnyPointNear(double x0, double x1, double y0, double y1)
+            {
+                bool Near(ClashPoint p) => p.X >= x0 - reach && p.X <= x1 + reach && p.Y >= y0 - reach && p.Y <= y1 + reach;
+                long cx0 = (long)Math.Floor((x0 - reach) / reach), cx1 = (long)Math.Floor((x1 + reach) / reach);
+                long cy0 = (long)Math.Floor((y0 - reach) / reach), cy1 = (long)Math.Floor((y1 + reach) / reach);
+                if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4096) return points.Any(Near);   // a very long piece: the plain check
+                for (long cx = cx0; cx <= cx1; cx++)
+                    for (long cy = cy0; cy <= cy1; cy++)
+                        if (cells.TryGetValue((cx, cy), out var list) && list.Any(Near)) return true;
+                return false;
+            }
             foreach (ModelItem root in side)
                 foreach (ModelItem m in root.DescendantsAndSelf)
                 {
@@ -147,7 +179,7 @@ namespace C3DProTools.Navis
                     if (b == null || b.IsEmpty) continue;
                     double bx0 = b.Min.X * toMetres, bx1 = b.Max.X * toMetres, by0 = b.Min.Y * toMetres, by1 = b.Max.Y * toMetres;
                     if (bx1 < minX || bx0 > maxX || by1 < minY || by0 > maxY) continue;
-                    if (points.Any(p => p.X >= bx0 - reach && p.X <= bx1 + reach && p.Y >= by0 - reach && p.Y <= by1 + reach)) yield return m;
+                    if (AnyPointNear(bx0, bx1, by0, by1)) yield return m;
                 }
         }
 
