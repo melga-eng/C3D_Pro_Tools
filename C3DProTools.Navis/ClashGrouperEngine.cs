@@ -90,6 +90,7 @@ namespace C3DProTools.Navis
             List<List<int>> groups = ClashGrouping.Group(points, sets, o, (d, n) => progress?.Invoke($"{test.DisplayName}: grouping clash {d:N0} of {n:N0}", 0.7 + 0.15 * d / Math.Max(1, n)), cancelled);
             Stop();
             progress?.Invoke($"{test.DisplayName}: writing {groups.Count:N0} groups", 0.9);
+            Stop();   // Cancel pressed during that last update (review finding): the test is not touched
 
             // The test written back: the new groups, then every clash not grouped, as it was (old groups discarded).
             ClashTest copy = (ClashTest)test.CreateCopy();
