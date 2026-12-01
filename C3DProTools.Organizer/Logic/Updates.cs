@@ -138,15 +138,28 @@ public static class Updates
         string archive = Path.Combine(root, "_Archive", "Organizer", now.ToString("yyyyMMdd-HHmmss"), item.Model.Path);
         Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
         string temp = target + ".organizer-new";
+        Writable(temp);
         File.Copy(item.Newer.Path, temp, true);
+        Writable(temp);
         if (new FileInfo(temp).Length != new FileInfo(item.Newer.Path).Length) { File.Delete(temp); throw new IOException("The copy of " + item.Newer.Path + " is incomplete."); }
         File.Copy(target, archive, false);
+        Writable(target);
         File.Move(temp, target, true);
         File.SetLastWriteTimeUtc(target, item.Newer.ModifiedUtc);
         item.Model.Source = item.Newer.Path;
         var record = new UpdateRecord { Utc = now.ToUniversalTime(), Model = item.Model.Path, Source = item.Newer.Path, Archive = ProjectPaths.Relative(archive, root) };
         state.History.Add(record);
         return record;
+    }
+
+    /// <summary>
+    /// Downloads from Desktop Connector are read-only and a copy keeps that, so the next update or undo could not replace
+    /// it ("Access denied", 2026-12-01). The clash folder's own copies are kept writable.
+    /// </summary>
+    static void Writable(string path)
+    {
+        var info = new FileInfo(path);
+        if (info.Exists && info.IsReadOnly) info.IsReadOnly = false;
     }
 
     /// <summary>What updating several models did.</summary>
@@ -188,7 +201,9 @@ public static class Updates
         string again = Path.Combine(root, "_Archive", "Organizer", now.ToString("yyyyMMdd-HHmmss") + "-undone", record.Model);
         Directory.CreateDirectory(Path.GetDirectoryName(again)!);
         if (File.Exists(target)) File.Copy(target, again, false);
+        Writable(target);
         File.Copy(archived, target, true);
+        Writable(target);
         record.Undone = true;
     }
 
@@ -201,6 +216,7 @@ public static class Updates
         if (File.Exists(target)) throw new IOException("A model with that name is already in " + folder + ".");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         File.Copy(item.File.Path, target, false);
+        Writable(target);
         File.SetLastWriteTimeUtc(target, item.File.ModifiedUtc);
         var entry = new ModelEntry { Path = relative, Areas = Areas.All.Where(areas.Contains).ToList(), Source = item.File.Path };
         state.Models.Add(entry);
