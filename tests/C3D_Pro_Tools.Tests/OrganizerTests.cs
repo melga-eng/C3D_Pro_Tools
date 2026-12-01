@@ -237,6 +237,18 @@ namespace C3DProTools.Tests
         }
 
         [Fact]
+        public void ReviewFindingsTwoWetDryAndIfcPairs()
+        {
+            // No partner in the name: Other, whatever else it says.
+            Assert.Equal("Other", C3DProTools.Shared.PartnerKind.Of("04 ICT | Internal checks [North]"));
+            // An IFC copy with another clearance still replaces its latest test when IFC models are chosen.
+            var names = new[] { "04 ICT | A_ICT vs PR-Storm Drainage [CLR 300mm] [North]", "04 ICT | A_ICT vs PR-Storm Drainage [CLR 500mm] [IFC] [North]", "04 ICT | B_ICT vs DRY-MV [North]" };
+            var ifc = TestNames.ForModels(names, n => n, true);
+            Assert.Equal(new[] { names[1], names[2] }, ifc);
+            Assert.Equal(new[] { names[0], names[2] }, TestNames.ForModels(names, n => n, false));
+        }
+
+        [Fact]
         public void SetupRaisesSomeClearancesAndAddsClearanceTests()
         {
             var s = Agl();

@@ -27,10 +27,14 @@ namespace C3DProTools.Shared
             return (tag >= 0 ? rest.Substring(0, tag) : rest).Trim();
         }
 
-        /// <summary>The kind of a partner name, or of a whole test name (its partner is read first).</summary>
+        /// <summary>
+        /// The kind of a partner name, or of a whole test name (its partner is read first; a test name with no " vs " partner,
+        /// like "04 ICT | Internal checks [North]", is Other: review finding 2026-12-01).
+        /// </summary>
         public static string Of(string partnerOrTest)
         {
-            string p = (partnerOrTest ?? "").Contains(" vs ") ? PartnerOf(partnerOrTest) : partnerOrTest ?? "";
+            string s = partnerOrTest ?? "";
+            string p = s.Contains(" | ") || s.Contains(" vs ") ? PartnerOf(s) : s;
             string u = p.ToUpperInvariant();
             if (WetWords.Any(u.Contains)) return Wet;
             if (DryWords.Any(u.Contains)) return Dry;

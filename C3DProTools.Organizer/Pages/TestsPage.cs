@@ -157,8 +157,13 @@ public sealed class TestsPage : Page
             if (MessageBox.Show(W, "Put " + Which() + " back as the matrix has them (on, matrix clearances, added clearance tests removed)?", "Back to the matrix", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
             foreach (var t in picked)
             {
-                setup.TestsOff.Remove(t.Key); setup.Clearances.Remove(t.Key);
-                if (t.Added) setup.AddedClearances.Remove(HardKey(t)); else setup.AddedClearances.Remove(t.Key);
+                setup.TestsOff.Remove(t.Key);
+                if (t.Added) { setup.AddedClearances.Remove(HardKey(t)); continue; }
+                // The matrix value, also where an older setup-wide value would otherwise still apply (review finding).
+                if (t.Clearance) SetClearance(setup, t, t.MatrixValueMm);
+                // A hard test: its added clearance test goes, with that test's on / off state.
+                setup.AddedClearances.Remove(t.Key);
+                setup.TestsOff.Remove(PlannedTest.PlanKey(t.MatrixId.Replace("|HARD|", "|CLR+|"), t.Area, t.Ifc));
             }
             Done();
         }

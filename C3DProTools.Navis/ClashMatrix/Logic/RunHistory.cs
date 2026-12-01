@@ -105,14 +105,18 @@ namespace C3DProTools.Navis.ClashMatrix
         public const string IfcTag = " [IFC]";
         public static bool IsIfc(string name) => (name ?? "").IndexOf(IfcTag, StringComparison.Ordinal) >= 0;
 
+        /// <summary>A test name without its [IFC] tag and clearance value: "x [CLR 500mm] [IFC] [North]" is "x [CLR] [North]".</summary>
+        public static string Logical(string name) => System.Text.RegularExpressions.Regex.Replace((name ?? "").Replace(IfcTag, ""), @" \[CLR [0-9.,]+mm\]", " [CLR]");
+
         /// <summary>The tests to run for latest models (every test without [IFC]) or for IFC models (each test's [IFC] copy when it
         /// has one, otherwise the test itself: a utility with no JCB model uses its FCC model, your rule 2026-11-30).</summary>
         public static List<T> ForModels<T>(IEnumerable<T> tests, Func<T, string> name, bool ifc)
         {
             var all = tests.ToList();
             if (!ifc) return all.Where(t => !IsIfc(name(t))).ToList();
-            var copied = new HashSet<string>(all.Select(name).Where(IsIfc).Select(n => n.Replace(IfcTag, "")), StringComparer.Ordinal);
-            return all.Where(t => IsIfc(name(t)) || !copied.Contains(name(t))).ToList();
+            // Paired without the clearance value: a setup may give the IFC copy another clearance (review finding 2026-12-01).
+            var copied = new HashSet<string>(all.Select(name).Where(IsIfc).Select(Logical), StringComparer.Ordinal);
+            return all.Where(t => IsIfc(name(t)) || !copied.Contains(Logical(name(t)))).ToList();
         }
 
         /// <summary>Areas in project order (North, Central, South), then any others, then <see cref="NoArea"/>.</summary>
