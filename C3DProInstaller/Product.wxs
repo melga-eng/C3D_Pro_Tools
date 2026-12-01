@@ -21,6 +21,7 @@
 		<Feature Id="ProductFeature" Title="C3D Pro Tools" Level="1">
 			<ComponentGroupRef Id="PluginComponents" />
 			<ComponentGroupRef Id="NavisworksComponents" />
+			<ComponentGroupRef Id="OrganizerComponents" />
 		</Feature>
 	</Package>
 
@@ -41,6 +42,18 @@
 				</Directory>
 			</Directory>
 		</StandardDirectory>
+		<!-- NWC Organizer: C:\Program Files\C3D Pro Tools\NWC Organizer, shortcuts in the Start menu and on the desktop. -->
+		<StandardDirectory Id="ProgramFiles64Folder">
+			<Directory Id="CompanyFolder" Name="C3D Pro Tools">
+				<Directory Id="OrganizerFolder" Name="NWC Organizer">
+					<Directory Id="OrganizerNavisFolder" Name="navis" />
+				</Directory>
+			</Directory>
+		</StandardDirectory>
+		<StandardDirectory Id="ProgramMenuFolder">
+			<Directory Id="C3DProMenuFolder" Name="C3D Pro Tools" />
+		</StandardDirectory>
+		<StandardDirectory Id="DesktopFolder" />
 	</Fragment>
 
 	<Fragment>
@@ -77,6 +90,23 @@
 			</Component>
 			<Component Id="NavisRibbonEnUs" Directory="NavisAddinEnUsFolder">
 				<File Id="NavisRibbonXamlEnUs" Name="C3DProRibbon.xaml" Source="$(var.C3DProTools.Navis.TargetDir)en-US\C3DProRibbon.xaml" KeyPath="yes" />
+			</Component>
+		</ComponentGroup>
+
+		<!-- NWC Organizer: everything the app build puts out (framework-dependent .NET 10 desktop app), its navis folder too. -->
+		<ComponentGroup Id="OrganizerComponents">
+			<Files Directory="OrganizerFolder" Include="$(var.C3DProTools.Organizer.TargetDir)*.*">
+				<Exclude Files="$(var.C3DProTools.Organizer.TargetDir)*.pdb" />
+				<Exclude Files="$(var.C3DProTools.Organizer.TargetDir)desktop.ini" />
+			</Files>
+			<Files Directory="OrganizerNavisFolder" Include="$(var.C3DProTools.Organizer.TargetDir)navis\*.*">
+				<Exclude Files="$(var.C3DProTools.Organizer.TargetDir)navis\desktop.ini" />
+			</Files>
+			<Component Id="OrganizerShortcuts" Directory="C3DProMenuFolder">
+				<Shortcut Id="OrganizerStartMenu" Name="NWC Organizer" Description="Update clash models, check them against the clash matrix, build NWFs" Target="[OrganizerFolder]NwcOrganizer.exe" WorkingDirectory="OrganizerFolder" />
+				<Shortcut Id="OrganizerDesktop" Directory="DesktopFolder" Name="NWC Organizer" Description="Update clash models, check them against the clash matrix, build NWFs" Target="[OrganizerFolder]NwcOrganizer.exe" WorkingDirectory="OrganizerFolder" />
+				<RemoveFolder Id="RemoveStartMenuFolder" On="uninstall" />
+				<RegistryValue Root="HKLM" Key="Software\C3D Pro Tools\NWC Organizer" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
 			</Component>
 		</ComponentGroup>
 	</Fragment>
