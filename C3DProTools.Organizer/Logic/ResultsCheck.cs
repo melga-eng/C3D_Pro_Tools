@@ -35,6 +35,8 @@ public sealed class NetworkReview
     public int New { get; set; }
     public int Active { get; set; }
     public int Tests { get; set; }
+    /// <summary>False for an NWF the organizer did not build: which matrix tests are missing is then unknown.</summary>
+    public bool FromOrganizer { get; set; }
 }
 
 /// <summary>Step 4: what in an NWF is not done yet.</summary>
@@ -48,6 +50,8 @@ public sealed class ResultsCheck
     public List<string> LookOnly { get; } = new();
     public List<NetworkReview> Review { get; } = new();
     public int Tests { get; set; }
+    /// <summary>False for an NWF the organizer did not build: which matrix tests are missing is then unknown.</summary>
+    public bool FromOrganizer { get; set; }
     public int Unreviewed => Review.Sum(r => r.New + r.Active);
     public int TestsWithUnreviewed { get; set; }
 
@@ -63,7 +67,15 @@ public sealed class ResultsCheck
             if (changed.File != null)
                 check.NotRun.Add(new NotRunTest { Name = r.Name, Why = Docs.Short(changed.File) + " updated " + changed.When!.Value.ToLocalTime().ToString("d MMM HH:mm") + ", run " + r.LastRunUtc.Value.ToLocalTime().ToString("d MMM HH:mm") });
         }
-        if (manifest != null) check.NotMade.AddRange(manifest.Tests.Where(t => t.Missing.Length > 0));
+        if (manifest != null)
+        {
+            check.FromOrganizer = true;
+            check.NotMade.AddRange(manifest.Tests.Where(t => t.Missing.Length > 0));
+            // A test the build made that is no longer in the NWF (deleted or renamed in Navisworks) is not done either.
+            var present = new HashSet<string>(report.Results.Select(r => r.Name), StringComparer.OrdinalIgnoreCase);
+            foreach (var t in manifest.Tests.Where(t => t.InNwf && !present.Contains(t.Name)))
+                check.NotMade.Add(new PlannedTest { Name = t.Name, MatrixId = t.MatrixId, Network = t.Network, Partner = t.Partner, Area = t.Area, Ifc = t.Ifc, Clearance = t.Clearance, ValueMm = t.ValueMm, Missing = "No longer in the NWF (deleted or renamed after the build)" });
+        }
         var used = new HashSet<string>(report.Results.SelectMany(r => r.ModelsA.Concat(r.ModelsB)), StringComparer.OrdinalIgnoreCase);
         foreach (string file in report.ModelFiles.Select(Path.GetFileName).OfType<string>().Where(f => !used.Contains(f)).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
             (lookOnly.Contains(file, StringComparer.OrdinalIgnoreCase) ? check.LookOnly : check.InNoTest).Add(file);

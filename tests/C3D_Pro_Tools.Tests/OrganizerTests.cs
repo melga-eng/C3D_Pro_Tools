@@ -195,7 +195,7 @@ namespace C3DProTools.Tests
                     new TestResult { Name = "07 AGL Primary | B_AGL Primary vs DRY-MV [North]", ModelsA = { "mv.nwc" }, ModelsB = { "mv.nwc" } },
                 }
             };
-            var manifest = new BuildManifest { Tests = { new PlannedTest { Name = "x", Missing = "No model for EX-Fuel in North" }, new PlannedTest { Name = "y" } } };
+            var manifest = new BuildManifest { Tests = { new PlannedTest { Name = "x", Missing = "No model for EX-Fuel in North" }, new PlannedTest { Name = "04 ICT | B_ICT vs DRY-MV [Central]" } } };
             var changed = new Dictionary<string, DateTime> { ["ict.nwc"] = ran.AddDays(1) };
             var check = ResultsCheck.Make(report, manifest, f => changed.TryGetValue(f, out var d) ? d : (DateTime?)null, new[] { "grade.nwc" });
             Assert.Equal(2, check.NotRun.Count);
@@ -224,6 +224,56 @@ namespace C3DProTools.Tests
             var r2 = Report.Load(Path.Combine(dir, "p.xml"));
             Assert.Equal(new DateTime(2026, 11, 28, 10, 0, 0, DateTimeKind.Utc), r2.Results[0].LastRunUtc);
             Assert.Equal(2, r2.Results[0].New);
+        }
+
+        [Fact]
+        public void ReviewFindingsUpdatesStayInTheirArea()
+        {
+            // A North model with a plain name and no recorded download is never replaced by a South download.
+            string root = Temp(), downloads = Temp();
+            var old = new DateTime(2026, 10, 17, 8, 0, 0, DateTimeKind.Utc);
+            string north = @"04-Dry Networks (North)\03-Fence Light\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-350401.nwc";
+            string central = @"01-Dry Networks (Central)\03-Fence Light\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-350401.nwc";
+            Write(Path.Combine(root, north), "n1", old); Write(Path.Combine(root, central), "c1", old);
+            var state = new ProjectState();
+            state.Models.Add(new ModelEntry { Path = north, Areas = { "North" } });
+            state.Models.Add(new ModelEntry { Path = central, Areas = { "Central" } });
+            Write(Path.Combine(downloads, @"FENCE\South\NWC\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-350401.nwc"), "s2", old.AddDays(20));
+            Write(Path.Combine(downloads, @"Temp\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-350401.nwc"), "x2", old.AddDays(21));
+            var scan = Updates.Find(root, state, Inventory.Managed(root), Inventory.Scan(new[] { downloads }), Inventory.SameContent, f => "");
+            Assert.Empty(scan.Updates); // South folder: no North / Central model; no area named: two area copies, so not taken
+            string fromNorth = Write(Path.Combine(downloads, @"FENCE\North\NWC\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-350401.nwc"), "n2", old.AddDays(22));
+            scan = Updates.Find(root, state, Inventory.Managed(root), Inventory.Scan(new[] { downloads }), Inventory.SameContent, f => "");
+            var u = Assert.Single(scan.Updates);
+            Assert.Equal(north, u.Model.Path); Assert.Equal(fromNorth, u.Newer.Path);
+        }
+
+        [Fact]
+        public void ReviewFindingsDeletedTestsAreReported()
+        {
+            var report = new Report { Ok = true, Results = { new TestResult { Name = "a", LastRunUtc = DateTime.UtcNow } } };
+            var manifest = new BuildManifest { Tests = { new PlannedTest { Name = "a" }, new PlannedTest { Name = "b" }, new PlannedTest { Name = "c", Off = true } } };
+            var check = ResultsCheck.Make(report, manifest, f => null, new string[0]);
+            var gone = Assert.Single(check.NotMade);
+            Assert.Equal("b", gone.Name); Assert.StartsWith("No longer in the NWF", gone.Missing);
+            Assert.False(ResultsCheck.Make(report, null, f => null, new string[0]).FromOrganizer);
+        }
+
+        [Fact]
+        public void ReviewFindingsMatrixSaveKeepsYourSheets()
+        {
+            string dir = Temp(), path = Path.Combine(dir, "m.xlsx");
+            MatrixWorkbook.Write(path, Matrix());
+            var (same, none) = MatrixSave.Save(path, Matrix(), new DateTime(2026, 12, 1, 14, 0, 0));
+            Assert.Equal(path, same); Assert.Empty(none);
+            // Your own sheet: saving writes a new workbook and leaves yours as it is.
+            var tables = WorkbookTables.Read(path).Select(kv => new WorkbookTable(kv.Key, kv.Value[0], kv.Value.Skip(1), null)).ToList();
+            tables.Add(new WorkbookTable("My notes", new[] { "Note" }, new[] { new[] { "keep me" } }, null));
+            WorkbookTables.Write(path, tables);
+            var (fresh, lost) = MatrixSave.Save(path, Matrix(), new DateTime(2026, 12, 1, 14, 5, 0));
+            Assert.NotEqual(path, fresh);
+            Assert.Contains("the sheet \"My notes\"", lost);
+            Assert.True(WorkbookTables.Read(path).ContainsKey("My notes"));
         }
     }
 }

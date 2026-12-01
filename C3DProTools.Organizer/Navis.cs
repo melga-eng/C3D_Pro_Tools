@@ -64,8 +64,11 @@ public sealed class Navis
         string work = Work(), req = Path.Combine(work, "build.xml"), rep = Path.Combine(work, "report.xml");
         request.Progress = Path.Combine(work, "progress.txt");
         request.Save(req);
-        await Run(new[] { "build", Plugin, OrganizerId, req, rep }, request.Progress, progress, cancel);
-        return File.Exists(rep) ? Report.Load(rep) : new Report { Ok = false, Error = Clean(LastError, "Navisworks stopped before it reported.") };
+        int code = await Run(new[] { "build", Plugin, OrganizerId, req, rep }, request.Progress, progress, cancel);
+        var report = File.Exists(rep) ? Report.Load(rep) : new Report { Ok = false, Error = Clean(LastError, "Navisworks stopped before it reported.") };
+        // The build stage writes a report before saving: only a clean exit means the saved NWF was reopened and checked.
+        if (code != 0 && report.Ok) { report.Ok = false; report.Error = Clean(LastError, "Navisworks stopped while saving or reopening the NWF."); }
+        return report;
     }
 
     public async Task<Report> Results(string nwf, Action<string>? progress, CancellationToken cancel)

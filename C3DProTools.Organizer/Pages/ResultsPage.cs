@@ -48,7 +48,8 @@ public sealed class ResultsPage : Page
         foreach (var t in new[]
         {
             Tile(check.NotRun.Count, "Tests not run on today's models", check.NotRun.Count(n => n.Never) + " never run, " + check.NotRun.Count(n => !n.Never) + " run before a model was updated", "Danger"),
-            Tile(check.NotMade.Count, "Matrix tests not made", "A model is missing on one side", "Danger"),
+            check.FromOrganizer ? Tile(check.NotMade.Count, "Matrix tests not made", "A model is missing, or the test was removed from the NWF", "Danger")
+                : U.Card(U.Stack(6, U.T("?", 30, FontWeights.Bold, "Muted"), U.T("Matrix tests not made", 14, FontWeights.SemiBold), U.Muted("Unknown: this NWF was not built here. Build one in step 3.", 13)), 16),
             Tile(check.InNoTest.Count, "Models in no test", check.LookOnly.Count > 0 ? check.LookOnly.Count + " more are only there to look at" : "Every model is in a test", "Warning"),
             Tile(check.Unreviewed, "Clashes not reviewed", "New or Active, in " + check.TestsWithUnreviewed + " tests", "Warning"),
         }) { t.Margin = new Thickness(0, 0, 12, 0); tiles.Children.Add(t); }

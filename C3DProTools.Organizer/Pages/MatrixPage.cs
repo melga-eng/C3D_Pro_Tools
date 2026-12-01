@@ -123,9 +123,12 @@ public sealed class MatrixPage : Page
             try
             {
                 var m = P.Matrix!; m.Generate();
-                string path = P.MatrixPath, backup = path + ".backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
-                File.Copy(path, backup);
-                MatrixWorkbook.Write(path, m);
+                var (written, lost) = MatrixSave.Save(P.MatrixPath, m, DateTime.Now);
+                if (lost.Count > 0)
+                {
+                    P.State.MatrixPath = written; P.Save();
+                    MessageBox.Show(W, "Your workbook has " + string.Join(", ", lost) + ", which saving would remove. It is left as it is.\n\nThe changes are saved in a new workbook beside it, and the organizer uses that one now:\n" + written, "Save the clash matrix");
+                }
                 P.ReloadMatrix(); _dirty = false; W.Reshow();
             }
             catch (IOException ex) { MessageBox.Show(W, "The workbook could not be written. If it is open in Excel, close it there first.\n\n" + ex.Message, "Save the clash matrix"); }

@@ -50,7 +50,9 @@ public static class Operations
     {
         var report = await navis.Results(nwf, progress, cancel);
         if (!report.Ok) return (report, null);
-        var byName = p.OnDisk.GroupBy(f => Path.GetFileName(f.Path), StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Max(f => f.ModifiedUtc), StringComparer.OrdinalIgnoreCase);
+        // Dates read now from the files the NWF loads (review finding: a cached list misses an update made meanwhile).
+        var byName = report.ModelFiles.Where(File.Exists).GroupBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Max(f => File.GetLastWriteTimeUtc(f)), StringComparer.OrdinalIgnoreCase);
         var lookOnly = p.State.Models.Where(m => m.Hide || m.Transparent).Select(m => Path.GetFileName(m.Path)).ToList();
         return (report, ResultsCheck.Make(report, BuildManifest.Load(nwf), f => byName.TryGetValue(f, out var d) ? d : null, lookOnly));
     }

@@ -69,10 +69,19 @@ public static class Updates
             }
             else
             {
-                // No recorded download: the same document anywhere, unless another model already takes that download, and
-                // an area copy (…_North) only from a download folder of that area.
-                string area = Docs.Area(model.Path);
-                candidates = byKey[key].Where(s => !mappedSources.Contains(s.Path) && (area.Length == 0 || Docs.AreasInPath(s.Path).Contains(area)));
+                // No recorded download (review finding 2026-12-01): the same document, not taken by another model, from a
+                // download folder of one of this model's areas. A folder naming no area is accepted only when this is the
+                // one copy of that document in the clash folder (with copies per area, the area must be named).
+                var areas = model.Areas;
+                string suffix = Docs.Area(model.Path);
+                bool perArea = state.Models.Count(m => Docs.Key(m.Path).Equals(key, StringComparison.OrdinalIgnoreCase)) > 1 || suffix.Length > 0;
+                candidates = byKey[key].Where(s =>
+                {
+                    if (mappedSources.Contains(s.Path)) return false;
+                    var named = Docs.AreasInPath(s.Path);
+                    if (named.Count == 0) return !perArea;
+                    return suffix.Length > 0 ? named.Contains(suffix) : named.Intersect(areas).Any();
+                });
             }
             var newest = candidates.Where(s => s.ModifiedUtc > current.ModifiedUtc + Slack).OrderByDescending(s => s.ModifiedUtc).FirstOrDefault();
             if (newest == null) continue;
