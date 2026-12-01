@@ -227,6 +227,42 @@ namespace C3DProTools.Tests
         }
 
         [Fact]
+        public void PartnersAreWetDryOrOther()
+        {
+            Assert.Equal("Wet", C3DProTools.Shared.PartnerKind.Of("04 ICT | A_ICT vs PR-Storm Drainage [CLR 300mm] [IFC] [Central]"));
+            Assert.Equal("PR-Storm Drainage", C3DProTools.Shared.PartnerKind.PartnerOf("04 ICT | A_ICT vs PR-Storm Drainage [CLR 300mm] [Central]"));
+            foreach (string wet in new[] { "PR-Fire Fighting", "EX-Wet Gravity (SEW, DRN)", "EX-Wet Pressure (HYD, POT, IRR)", "EX-Fuel" }) Assert.Equal("Wet", C3DProTools.Shared.PartnerKind.Of(wet));
+            foreach (string dry in new[] { "DRY-MV", "DRY-AGL Primary", "PR-AGL Secondary", "PR-MET Systems JCB", "EX-Dry (Electric, Telecom)" }) Assert.Equal("Dry", C3DProTools.Shared.PartnerKind.Of(dry));
+            foreach (string other in new[] { "PR-Pavement", "EW-Roads", "EW-Networks", "EX-Unknown & Suspected", "Model check 010001" }) Assert.Equal("Other", C3DProTools.Shared.PartnerKind.Of(other));
+        }
+
+        [Fact]
+        public void SetupRaisesSomeClearancesAndAddsClearanceTests()
+        {
+            var s = Agl();
+            s.Models.Add(new ModelEntry { Path = Ict, Areas = { "North", "Central" } });
+            s.Models.Add(new ModelEntry { Path = Geo, Areas = { "North", "Central" } });
+            s.Facts.Add(new ModelFacts { Path = Geo, Sources = { "Sewerage.dwg" } });
+            var setup = new Setup();
+            setup.Areas.Clear(); setup.Areas.Add("North"); setup.Areas.Add("Central");
+            // 500 mm for the North wet clearance only; Central keeps the matrix 300.
+            setup.Clearances[PlannedTest.PlanKey("ICT|CLR|TARGET:T10", "North", false)] = 500;
+            // A clearance test beside the hard-only ICT vs AGL Primary in Central.
+            var m = Matrix();
+            m.Targets.Add(new MatrixTarget { Key = "T12", Name = "EX-Dry (Electric, Telecom)", SetKeys = "XSEW", Flexibility = "B" });
+            setup.AddedClearances[PlannedTest.PlanKey("ICT|HARD|TARGET:T12", "Central", false)] = 1000;
+            // None added where the matrix already has a clearance test (ICT vs AGL Primary: power / telecom).
+            setup.AddedClearances[PlannedTest.PlanKey("ICT|HARD|DRY:AGL1", "Central", false)] = 1000;
+            var plan = Planner.Make(m, s, setup);
+            Assert.Equal(500, plan.Tests.Single(t => t.MatrixId == "ICT|CLR|TARGET:T10" && t.Area == "North" && !t.Ifc).ValueMm);
+            Assert.Equal(300, plan.Tests.Single(t => t.MatrixId == "ICT|CLR|TARGET:T10" && t.Area == "Central" && !t.Ifc).ValueMm);
+            var added = plan.Tests.Single(t => t.Added);
+            Assert.Equal("04 ICT | B_ICT vs EX-Dry (Electric, Telecom) [CLR 1000mm] [Central]", added.Name);
+            Assert.True(added.Clearance); Assert.True(added.InNwf); Assert.Equal("Dry", added.Kind);
+            Assert.Equal(plan.Tests.Single(t => t.MatrixId == "ICT|HARD|TARGET:T12" && t.Area == "Central" && !t.Ifc).SetsB, added.SetsB);
+        }
+
+        [Fact]
         public void ReviewFindingsUpdatesStayInTheirArea()
         {
             // A North model with a plain name and no recorded download is never replaced by a South download.

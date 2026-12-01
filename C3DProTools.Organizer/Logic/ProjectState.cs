@@ -46,8 +46,10 @@ public sealed class Setup
     public List<string> ModelsOff { get; set; } = new();
     /// <summary>Planned test keys (matrix test id | area | Latest/IFC) turned off in this setup.</summary>
     public List<string> TestsOff { get; set; } = new();
-    /// <summary>Clearance in mm by matrix test id, for this setup only.</summary>
+    /// <summary>Clearance in mm for this setup only: by planned test key (one test), or by matrix test id (all its areas).</summary>
     public Dictionary<string, double> Clearances { get; set; } = new();
+    /// <summary>Clearance tests added in this setup to hard-only pairs, by the hard test's planned key, in mm.</summary>
+    public Dictionary<string, double> AddedClearances { get; set; } = new();
     public Setup Copy(string name)
     {
         var json = JsonSerializer.Serialize(this, ProjectState.Json);

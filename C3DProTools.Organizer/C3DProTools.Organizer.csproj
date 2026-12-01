@@ -20,6 +20,7 @@
 		<Compile Include="..\C3DProTools.Navis\ClashMatrix\Logic\MatrixDefinition.cs" Link="Matrix\MatrixDefinition.cs" />
 		<Compile Include="..\C3DProTools.Navis\ClashMatrix\Logic\MatrixWorkbook.cs" Link="Matrix\MatrixWorkbook.cs" />
 		<Compile Include="..\Shared\OrganizerProtocol.cs" Link="Shared\OrganizerProtocol.cs" />
+		<Compile Include="..\Shared\PartnerKind.cs" Link="Shared\PartnerKind.cs" />
 	</ItemGroup>
 	<ItemGroup>
 		<!-- Navisworks' part (.NET Framework 4.8) and the automation host, shipped in the app's navis folder. -->

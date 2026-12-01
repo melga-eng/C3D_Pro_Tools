@@ -14,6 +14,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<Compile Include="..\Shared\OrganizerProtocol.cs" Link="Shared\OrganizerProtocol.cs" />
+		<Compile Include="..\Shared\PartnerKind.cs" Link="Shared\PartnerKind.cs" />
 		<Compile Include="..\C3DProTools.Navis\ClashMatrix\Logic\MatrixDefinition.cs" Link="Shared\MatrixDefinition.cs" />
 		<Reference Include="System.Xml.Linq" />
 		<Reference Include="Autodesk.Navisworks.Api"><HintPath>$(NavisDir)Autodesk.Navisworks.Api.dll</HintPath><Private>False</Private></Reference>

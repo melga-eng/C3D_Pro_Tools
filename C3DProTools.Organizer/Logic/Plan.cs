@@ -5,6 +5,7 @@ using System.Linq;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using C3DProTools.Navis.ClashMatrix;
+using C3DProTools.Shared;
 
 namespace C3DProTools.Organizer;
 
@@ -32,6 +33,10 @@ public sealed class PlannedTest
     /// <summary>Turned off in the setup.</summary>
     public bool Off { get; set; }
     public bool InNwf => Missing.Length == 0 && !Off;
+    /// <summary>A clearance test added in the setup to a hard-only pair.</summary>
+    public bool Added { get; set; }
+    /// <summary>Wet, Dry or Other: the partner's kind.</summary>
+    public string Kind => PartnerKind.Of(Partner);
     public string Key => PlanKey(MatrixId, Area, Ifc);
     public static string PlanKey(string id, string area, bool ifc) => id + "|" + area + "|" + (ifc ? "IFC" : "Latest");
 }
@@ -145,14 +150,21 @@ public static class Planner
 
         bool latest = setup.Models != ModelsChoice.Ifc, ifcToo = setup.Models != ModelsChoice.Latest;
         var networks = setup.Networks.Count == 0 ? null : new HashSet<string>(setup.Networks);
-        foreach (var t in matrix.Generate().Where(t => networks == null || networks.Contains(t.Network)))
+        var generated = matrix.Generate();
+        var matrixClearances = new HashSet<string>(generated.Where(g => g.Clearance).Select(g => g.Id));
+        foreach (var t in generated.Where(t => networks == null || networks.Contains(t.Network)))
             foreach (string area in areas)
             {
-                PlannedTest Make(bool ifc)
+                // added: a clearance test added in the setup to this hard-only pair (its value in mm).
+                PlannedTest Make(bool ifc, double? added = null)
                 {
-                    var p = new PlannedTest { MatrixId = t.Id, Network = t.Network, Partner = t.Partner, Area = area, Ifc = ifc, Clearance = t.Clearance, Priority = t.Priority, MatrixValueMm = t.ValueMm, ValueMm = t.ValueMm };
-                    if (t.Clearance && setup.Clearances.TryGetValue(t.Id, out double mm) && Math.Abs(mm - t.ValueMm) > 1e-9) { p.ValueMm = mm; p.Changed = true; }
-                    string name = t.Clearance ? Regex.Replace(t.Name, @"\[CLR [\d.,]+mm\]$", "[CLR " + p.ValueMm.ToString("0.###", CultureInfo.InvariantCulture) + "mm]") : t.Name;
+                    bool clr = t.Clearance || added != null;
+                    string id = added != null ? t.Id.Replace("|HARD|", "|CLR+|") : t.Id;
+                    var p = new PlannedTest { MatrixId = id, Network = t.Network, Partner = t.Partner, Area = area, Ifc = ifc, Clearance = clr, Priority = t.Priority, MatrixValueMm = added != null ? 0 : t.ValueMm, ValueMm = added ?? t.ValueMm, Added = added != null, Changed = added != null };
+                    // One test's own value first, then the value for all areas of the matrix test.
+                    if (t.Clearance && (setup.Clearances.TryGetValue(p.Key, out double mm) || setup.Clearances.TryGetValue(t.Id, out mm)) && Math.Abs(mm - t.ValueMm) > 1e-9) { p.ValueMm = mm; p.Changed = true; }
+                    string value = p.ValueMm.ToString("0.###", CultureInfo.InvariantCulture);
+                    string name = t.Clearance ? Regex.Replace(t.Name, @"\[CLR [\d.,]+mm\]$", "[CLR " + value + "mm]") : added != null ? t.Name + " [CLR " + value + "mm]" : t.Name;
                     p.Name = name + (ifc ? " [IFC]" : "") + " [" + area + "]";
                     var a = t.SideA.Where(k => Found(k, area, ifc).Count > 0).ToList();
                     var b = t.SideB.Where(k => Found(k, area, ifc).Count > 0).ToList();
@@ -165,14 +177,20 @@ public static class Planner
                     return p;
                 }
                 PlannedTest? first = null;
-                if (latest) plan.Tests.Add(first = Make(false));
+                var made = new List<PlannedTest>();
+                if (latest) made.Add(first = Make(false));
                 if (ifcToo)
                 {
                     var copy = Make(true);
                     // With both, an [IFC] copy only where the IFC models differ from the latest ones.
                     if (first == null || !copy.ModelsA.SequenceEqual(first.ModelsA, StringComparer.OrdinalIgnoreCase) || !copy.ModelsB.SequenceEqual(first.ModelsB, StringComparer.OrdinalIgnoreCase))
-                        plan.Tests.Add(copy);
+                        made.Add(copy);
                 }
+                plan.Tests.AddRange(made);
+                // Clearance tests you added to hard-only pairs (none where the matrix already has one).
+                if (!t.Clearance && !matrixClearances.Contains(t.Id.Replace("|HARD|", "|CLR|")))
+                    foreach (var hard in made)
+                        if (setup.AddedClearances.TryGetValue(hard.Key, out double extra)) plan.Tests.Add(Make(hard.Ifc, extra));
             }
 
         // The models the NWF loads: every model in use for a chosen area (not only the ones in tests).

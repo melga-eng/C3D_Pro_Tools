@@ -9,6 +9,7 @@ using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Clash;
 using Color = System.Drawing.Color;
 using NavisApp = Autodesk.Navisworks.Api.Application;
+using PartnerKind = C3DProTools.Shared.PartnerKind;
 
 namespace C3DProTools.Navis.ClashMatrix
 {
@@ -26,6 +27,10 @@ namespace C3DProTools.Navis.ClashMatrix
         private readonly CheckedListBox _networks = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
         private readonly CheckBox _hard = new CheckBox { Text = "Hard", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 16, 0) };
         private readonly CheckBox _clearance = new CheckBox { Text = "Clearance", AutoSize = true, Checked = true, Margin = new Padding(0) };
+        // Partners by kind (2026-12-01, your request), read from the test name as NWC Organizer does: wet utilities, dry, other.
+        private readonly CheckBox _wet = new CheckBox { Text = "Wet", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 16, 0) };
+        private readonly CheckBox _dry = new CheckBox { Text = "Dry", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 16, 0) };
+        private readonly CheckBox _otherKind = new CheckBox { Text = "Other", AutoSize = true, Checked = true, Margin = new Padding(0) };
         // Areas from NWC Organizer test names ("... [North]"); the row shows only when the model has more than one.
         private readonly FlowLayoutPanel _areas = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         private readonly Label _areasLabel = new Label { Text = "Areas", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 12, 0, 4) };
@@ -112,6 +117,7 @@ namespace C3DProTools.Navis.ClashMatrix
             _networks.ItemCheck += (s, e) => BeginInvoke((Action)ShowCount);
             _hard.CheckedChanged += (s, e) => ShowCount();
             _clearance.CheckedChanged += (s, e) => ShowCount();
+            foreach (var k in new[] { _wet, _dry, _otherKind }) k.CheckedChanged += (s, e) => ShowCount();
             _ifc.CheckedChanged += (s, e) => ShowCount();
             Activated += (s, e) =>
             {
@@ -197,6 +203,12 @@ namespace C3DProTools.Navis.ClashMatrix
             var types = Row(new Label { Text = "Tests", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 1, 12, 0) }, _hard, _clearance);
             types.Margin = new Padding(0, 10, 0, 0);
             t.Controls.Add(types);
+            var kinds = Row(new Label { Text = "Partners", AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 1, 12, 0) }, _wet, _dry, _otherKind);
+            kinds.Margin = new Padding(0, 8, 0, 0);
+            t.Controls.Add(kinds);
+            _tip.SetToolTip(_wet, "Storm, drainage, sewer, fire fighting, water, fuel");
+            _tip.SetToolTip(_dry, "Dry networks, AGL, MET systems, electric, telecom");
+            _tip.SetToolTip(_otherKind, "Pavement, roads, enabling works, unknown utilities, and tests without a partner in the name");
             t.Controls.Add(_count);
             _run = new Button { Text = "Run tests", AutoSize = true, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(16, 6, 16, 6), Margin = new Padding(0, 10, 0, 0), Font = new Font("Segoe UI Semibold", 10.5f) };
             _run.FlatAppearance.BorderSize = 0;
@@ -365,11 +377,17 @@ namespace C3DProTools.Navis.ClashMatrix
 
         private List<ClashTest> Chosen() => Pick(new HashSet<string>(_networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name), StringComparer.OrdinalIgnoreCase));
 
+        private bool KindChosen(string name)
+        {
+            string kind = PartnerKind.Of(name);
+            return kind == PartnerKind.Wet ? _wet.Checked : kind == PartnerKind.Dry ? _dry.Checked : _otherKind.Checked;
+        }
+
         /// <summary>The tests of these networks for the ticked areas, test types and models choice.</summary>
         private List<ClashTest> Pick(HashSet<string> nets)
         {
             var picked = _tests.Where(t => nets.Contains(TestNames.NetworkOf(t.DisplayName)) && AreaChosen(t) && t.TestType != ClashTestType.Duplicate &&
-                                           (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked));
+                                           (t.TestType == ClashTestType.Clearance ? _clearance.Checked : _hard.Checked) && KindChosen(t.DisplayName));
             return TestNames.ForModels(picked, t => t.DisplayName, IfcChosen);
         }
 
@@ -399,7 +417,7 @@ namespace C3DProTools.Navis.ClashMatrix
             if (_busy) return;
             Fill(false);   // the model may have changed since the window was filled (review finding): choose from the active one
             List<ClashTest> chosen = Chosen();
-            if (chosen.Count == 0) { Say(_areas.Visible ? "Tick at least one network, one area and one test type." : "Tick at least one network and one test type.", true); return; }
+            if (chosen.Count == 0) { Say(_areas.Visible ? "Tick at least one network, one area, one test type and one partner kind." : "Tick at least one network, one test type and one partner kind.", true); return; }
             RunList(chosen);
         }
 
@@ -660,6 +678,7 @@ namespace C3DProTools.Navis.ClashMatrix
                 XElement x = XDocument.Load(SettingsPath).Root;
                 _hard.Checked = (bool?)x.Attribute("Hard") ?? true;
                 _clearance.Checked = (bool?)x.Attribute("Clearance") ?? true;
+                _wet.Checked = (bool?)x.Attribute("Wet") ?? true; _dry.Checked = (bool?)x.Attribute("Dry") ?? true; _otherKind.Checked = (bool?)x.Attribute("OtherKind") ?? true;
                 if ((string)x.Attribute("Models") == "IFC") _ifc.Checked = true;
                 foreach (string n in ((string)x.Attribute("Networks") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) nets.Add(n);
                 _savedAreas = new HashSet<string>(((string)x.Attribute("Areas") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
@@ -673,7 +692,7 @@ namespace C3DProTools.Navis.ClashMatrix
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
-                new XDocument(new XElement("ClashRun", new XAttribute("Hard", _hard.Checked), new XAttribute("Clearance", _clearance.Checked), new XAttribute("Models", _ifc.Checked ? "IFC" : "Latest"),
+                new XDocument(new XElement("ClashRun", new XAttribute("Hard", _hard.Checked), new XAttribute("Clearance", _clearance.Checked), new XAttribute("Wet", _wet.Checked), new XAttribute("Dry", _dry.Checked), new XAttribute("OtherKind", _otherKind.Checked), new XAttribute("Models", _ifc.Checked ? "IFC" : "Latest"),
                     new XAttribute("Networks", string.Join(";", _networks.CheckedItems.Cast<NetworkItem>().Select(n => n.Name))),
                     new XAttribute("Areas", string.Join(";", _areas.Controls.OfType<CheckBox>().Where(c => c.Checked).Select(c => c.Text))))).Save(SettingsPath);
             }
