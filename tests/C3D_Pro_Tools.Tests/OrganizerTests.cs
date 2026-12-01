@@ -236,6 +236,50 @@ namespace C3DProTools.Tests
             foreach (string other in new[] { "PR-Pavement", "EW-Roads", "EW-Networks", "EX-Unknown & Suspected", "Model check 010001" }) Assert.Equal("Other", C3DProTools.Shared.PartnerKind.Of(other));
         }
 
+        static FoundFile Cloud(string path) { var f = FoundFile.Of(path); f.OnlineOnly = true; return f; }
+
+        [Fact]
+        public void CloudCopiesAreDownloadedOnUpdate()
+        {
+            string root = Temp(), downloads = Temp();
+            var old = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc);
+            string a = @"01-MV\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460204.nwc", b = @"04-ICT\SW00670060000C-C00110-FCC-ZZ-MOD-IC-XX-000503.nwc", c = @"06-MET\AF00020136002C-C00110-FCC-ZZ-MOD-MT-XX-008004.nwc";
+            foreach (string m in new[] { a, b, c }) Write(Path.Combine(root, m), "old " + m, old);
+            var state = new ProjectState();
+            foreach (string m in new[] { a, b, c }) state.Models.Add(new ModelEntry { Path = m, Areas = { "Central" } });
+            var items = new List<UpdateItem>
+            {
+                // In the cloud, different content: downloaded and copied.
+                new UpdateItem { Model = state.Models[0], Current = FoundFile.Of(Path.Combine(root, a)), Newer = Cloud(Write(Path.Combine(downloads, Path.GetFileName(a)), "new", old.AddDays(9))) },
+                // In the cloud, same content once downloaded: left.
+                new UpdateItem { Model = state.Models[1], Current = FoundFile.Of(Path.Combine(root, b)), Newer = Cloud(Write(Path.Combine(downloads, Path.GetFileName(b)), "old " + b, old.AddDays(9))) },
+                // Cannot be read (Desktop Connector closed): reported, the others go on.
+                new UpdateItem { Model = state.Models[2], Current = FoundFile.Of(Path.Combine(root, c)), Newer = new FoundFile { Path = Path.Combine(downloads, "gone.nwc"), ModifiedUtc = old.AddDays(9), OnlineOnly = true } },
+            };
+            var o = Updates.ApplyAll(root, state, items, new DateTime(2026, 12, 1, 15, 0, 0), Inventory.SameContent, null, null);
+            Assert.Equal(1, o.Updated); Assert.Equal(1, o.Same); Assert.Single(o.Failed);
+            Assert.Equal("new", File.ReadAllText(Path.Combine(root, a)));
+            Assert.Equal("old " + c, File.ReadAllText(Path.Combine(root, c)));
+        }
+
+        [Fact]
+        public void AnNwcNeverUpdatesAnNwd()
+        {
+            // 2026-12-01: the pavement 008756.nwd was "updated" with 008756.nwc of the same document; Navisworks could not open it.
+            string root = Temp(), downloads = Temp();
+            var old = new DateTime(2026, 9, 16, 8, 0, 0, DateTimeKind.Utc);
+            string nwd = @"05-Civil & Pavement\AF00020136002C-C00110-FCC-ZZ-MOD-CE-XX-008756.nwd";
+            Write(Path.Combine(root, nwd), "nwd", old);
+            var state = new ProjectState();
+            state.Models.Add(new ModelEntry { Path = nwd, Areas = { "North", "Central", "South" } });
+            Write(Path.Combine(downloads, @"PAVEMENT NWC\AF00020136002C-C00110-FCC-ZZ-MOD-CE-XX-008756.nwc"), "nwc", old.AddDays(69));
+            var scan = Updates.Find(root, state, Inventory.Managed(root), Inventory.Scan(new[] { downloads }), Inventory.SameContent, f => "");
+            Assert.Empty(scan.Updates);
+            string newer = Write(Path.Combine(downloads, @"PAVEMENT NWD\AF00020136002C-C00110-FCC-ZZ-MOD-CE-XX-008756.nwd"), "nwd 2", old.AddDays(70));
+            scan = Updates.Find(root, state, Inventory.Managed(root), Inventory.Scan(new[] { downloads }), Inventory.SameContent, f => "");
+            Assert.Equal(newer, Assert.Single(scan.Updates).Newer.Path);
+        }
+
         [Fact]
         public void ReviewFindingsTwoWetDryAndIfcPairs()
         {

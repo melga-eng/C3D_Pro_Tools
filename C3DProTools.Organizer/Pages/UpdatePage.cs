@@ -16,7 +16,7 @@ public sealed class UpdatePage : Page
     {
         public UpdateItem Item { get; init; } = new();
         bool _use;
-        public bool Use { get => _use; set { _use = value && !Item.Newer.OnlineOnly; Changed(nameof(Use)); } }
+        public bool Use { get => _use; set { _use = value; Changed(nameof(Use)); } }
         public string Network { get; init; } = "";
         public string Doc => Docs.Short(Item.Model.Path);
         public string Area => Item.Model.Areas.Count == 3 ? "All areas" : string.Join(", ", Item.Model.Areas);
@@ -56,7 +56,7 @@ public sealed class UpdatePage : Page
             U.Col(g, "Area", nameof(UpdateRow.Area), 110);
             U.Col(g, "In your clash folder", nameof(UpdateRow.Current), 150);
             U.Cell<UpdateRow>(g, "Newer copy", r => U.T(r.Newer, 14, FontWeights.SemiBold), 120);
-            U.Cell<UpdateRow>(g, "Note", r => r.Item.Newer.OnlineOnly ? U.Tag("Online only: make it available offline first", "Warning", "WarningSoft") : Where(r.Item.Newer.Path), 330);
+            U.Cell<UpdateRow>(g, "Note", r => r.Item.Newer.OnlineOnly ? U.Stack(2, U.Tag("In the cloud: downloaded when you update", "AccentHover", "AccentSoft"), Where(r.Item.Newer.Path)) : Where(r.Item.Newer.Path), 330);
             updatesCard = Section("Newer copies of your models", "Ticked ones replace the copy in your clash folder.", g);
         }
         var notes = new List<UIElement>();
@@ -136,7 +136,7 @@ public sealed class UpdatePage : Page
 
     public override UIElement? Footer()
     {
-        int n = S.Scan?.Updates.Count(u => !u.Newer.OnlineOnly) ?? 0;
+        int n = S.Scan?.Updates.Count ?? 0;
         var update = U.Btn(n == 0 ? "Next: check" : "Update ticked models", async () => await UpdateAndGo(), primary: true);
         return U.Bar(U.Muted("Old copies go to _Archive\\Organizer. You can undo an update in All models."), n > 0 ? U.Btn("Skip", () => W.GoStep(2)) : new Border(), update);
     }
@@ -144,20 +144,19 @@ public sealed class UpdatePage : Page
     async Task UpdateAndGo()
     {
         var chosen = _updates?.Where(r => r.Use).Select(r => r.Item).ToList() ?? new();
+        int updated = 0, same = 0; var failed = new List<string>();
         if (chosen.Count > 0)
         {
             bool ok = await W.Busy("Updating models", async (say, cancel) =>
             {
-                var now = DateTime.Now;
-                foreach (var item in chosen)
-                {
-                    cancel.ThrowIfCancellationRequested();
-                    say("Copying " + Path.GetFileName(item.Newer.Path));
-                    await Task.Run(() => Updates.Apply(P.Root, P.State, item, now));
-                    P.Save();
-                }
+                var o = await Task.Run(() => Updates.ApplyAll(P.Root, P.State, chosen, DateTime.Now, Inventory.SameContent, say, P.Save, cancel));
+                updated = o.Updated; same = o.Same; failed.AddRange(o.Failed);
                 P.Rescan();
             });
+            if (same + failed.Count > 0)
+                MessageBox.Show(W, updated + (updated == 1 ? " model updated." : " models updated.") +
+                    (same > 0 ? "\n" + same + " downloaded from the cloud had the same content as yours: left as they are." : "") +
+                    (failed.Count > 0 ? "\n\nNot updated (is Desktop Connector running and signed in?):\n" + string.Join("\n", failed) : ""), "Update models");
             S.Scan = null;
             if (!ok) { W.Reshow(); return; }
         }

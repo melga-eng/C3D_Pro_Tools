@@ -26,6 +26,11 @@ public sealed class CheckPage : Page
             cards.Add(Card(unread.Count + (unread.Count == 1 ? " model not looked inside yet" : " models not looked inside yet"),
                 "Partners like existing utilities sit inside combined models (Sewerage.dwg inside GEO 000066). Navisworks reads them in the background, about 20 seconds a model.",
                 "Danger", U.Btn("Look inside them", async () => await ReadInsides(), primary: true, small: true)));
+        foreach (var bad in P.Unreadable())
+            cards.Add(Card("Navisworks cannot open " + Path.GetFileName(bad.Path),
+                bad.Error.Split('\n')[0].Trim() + " Its tests only use what its file name says. Replace it with a good copy (Undo the update in All models, or a new download), then look again.", "Danger",
+                U.Row(8, U.Btn("All models", () => W.Show(new ModelsPage(W)), small: true),
+                         U.Btn("Try again", () => { P.State.Facts.RemoveAll(f => f.Path == bad.Path); P.Save(); W.Reshow(); }, small: true))));
         foreach (var g in plan.NotMade.GroupBy(t => t.Missing.Substring(0, t.Missing.LastIndexOf(" in ", StringComparison.Ordinal))).OrderByDescending(g => g.Count()))
         {
             string areas = string.Join(", ", Areas.All.Where(a => g.Any(t => t.Area == a)));
@@ -138,6 +143,8 @@ public sealed class CheckPage : Page
         if (S.Navis == null) { MessageBox.Show(W, "The Navisworks helper was not found. Install C3D Pro for Navisworks, or set its folder in Settings.", "Look inside models"); return; }
         int read = 0;
         await W.Busy("Looking inside models in Navisworks", async (say, cancel) => read = await Operations.ReadInsides(P, S.Navis, say, cancel));
+        var bad = P.Unreadable();
+        if (bad.Count > 0) MessageBox.Show(W, "Navisworks could not open " + string.Join(", ", bad.Select(b => Path.GetFileName(b.Path))) + ". The Check screen lists " + (bad.Count == 1 ? "it" : "them") + ".", "Look inside models");
         W.Reshow();
     }
 

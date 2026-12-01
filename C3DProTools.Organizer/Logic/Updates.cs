@@ -83,10 +83,15 @@ public static class Updates
                     return suffix.Length > 0 ? named.Contains(suffix) : named.Intersect(areas).Any();
                 });
             }
+            // Same file type only (2026-12-01: an .nwc of the same document was copied into the .nwd, which Navisworks
+            // then could not open): an NWC and an NWD are different files, never an update of each other.
+            string ext = Path.GetExtension(model.Path);
+            candidates = candidates.Where(s => Path.GetExtension(s.Path).Equals(ext, StringComparison.OrdinalIgnoreCase));
             var newest = candidates.Where(s => s.ModifiedUtc > current.ModifiedUtc + Slack).OrderByDescending(s => s.ModifiedUtc).FirstOrDefault();
             if (newest == null) continue;
             if (!newest.OnlineOnly && same(newest.Path, current.Path)) { scan.SameContent++; continue; }
-            scan.Updates.Add(new UpdateItem { Model = model, Current = current, Newer = newest, Use = !newest.OnlineOnly });
+            // In the cloud only (Desktop Connector placeholder): ticked too; reading it on update downloads it (2026-12-01).
+            scan.Updates.Add(new UpdateItem { Model = model, Current = current, Newer = newest, Use = true });
         }
 
         var managedKeys = new HashSet<string>(state.Models.Select(m => Docs.Key(m.Path)), StringComparer.OrdinalIgnoreCase);
@@ -142,6 +147,37 @@ public static class Updates
         var record = new UpdateRecord { Utc = now.ToUniversalTime(), Model = item.Model.Path, Source = item.Newer.Path, Archive = ProjectPaths.Relative(archive, root) };
         state.History.Add(record);
         return record;
+    }
+
+    /// <summary>What updating several models did.</summary>
+    public sealed class Outcome { public int Updated, Same; public List<string> Failed { get; } = new(); }
+
+    /// <summary>
+    /// Updates the chosen models one by one. A copy only in the cloud (Desktop Connector placeholder) is downloaded by
+    /// reading it, as opening it in Explorer does (2026-12-01): then, if its content is the same as yours, it is left. A
+    /// model that cannot be read (Desktop Connector closed or signed out) is reported and the others go on.
+    /// </summary>
+    public static Outcome ApplyAll(string root, ProjectState state, IEnumerable<UpdateItem> items, DateTime now, Func<string, string, bool> same, Action<string>? say, Action? saved, System.Threading.CancellationToken cancel = default)
+    {
+        var o = new Outcome();
+        foreach (var item in items)
+        {
+            cancel.ThrowIfCancellationRequested();
+            string name = Path.GetFileName(item.Newer.Path);
+            try
+            {
+                if (item.Newer.OnlineOnly)
+                {
+                    say?.Invoke("Downloading " + name + " through Desktop Connector");
+                    if (same(item.Newer.Path, item.Current.Path)) { o.Same++; continue; }
+                }
+                say?.Invoke("Copying " + name);
+                Apply(root, state, item, now);
+                saved?.Invoke(); o.Updated++;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { o.Failed.Add(name + ": " + ex.Message); }
+        }
+        return o;
     }
 
     /// <summary>Puts the archived copy back (the replaced one is archived again, so undo can itself be undone by hand).</summary>

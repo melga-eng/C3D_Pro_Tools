@@ -97,6 +97,9 @@ public sealed class Project
         Updates.Find(Root, State, OnDisk, Inventory.Scan(settings.SourceRoots, Root), Inventory.SameContent, NetworkOf);
 
     /// <summary>Models whose inside (source files, layers) Navisworks has not read yet, or read before the file changed.</summary>
+    /// <summary>Models Navisworks could not open (with the reason), until the file changes.</summary>
+    public List<ModelFacts> Unreadable() => State.Facts.Where(x => x.Error.Length > 0 && DiskFile(x.Path) is FoundFile f && f.Bytes == x.Bytes && f.ModifiedUtc == x.ModifiedUtc).ToList();
+
     public List<FoundFile> FactsToRead() => OnDisk.Where(f =>
     {
         var facts = State.FactsOf(ProjectPaths.Relative(f.Path, Root));
@@ -105,13 +108,14 @@ public sealed class Project
 
     public void StoreFacts(IEnumerable<ModelInside> profiles)
     {
-        foreach (var p in profiles.Where(p => p.Error.Length == 0))
+        // A model Navisworks could not open is kept with its reason, so the Check screen says so instead of asking again.
+        foreach (var p in profiles)
         {
             var f = OnDisk.FirstOrDefault(x => x.Path.Equals(p.Path, StringComparison.OrdinalIgnoreCase));
             if (f == null) continue;
             string rel = ProjectPaths.Relative(f.Path, Root);
             State.Facts.RemoveAll(x => x.Path.Equals(rel, StringComparison.OrdinalIgnoreCase));
-            State.Facts.Add(new ModelFacts { Path = rel, Bytes = f.Bytes, ModifiedUtc = f.ModifiedUtc, Sources = p.Sources, Layers = p.Layers });
+            State.Facts.Add(new ModelFacts { Path = rel, Bytes = f.Bytes, ModifiedUtc = f.ModifiedUtc, Sources = p.Sources, Layers = p.Layers, Error = p.Error.Trim() });
         }
     }
 
