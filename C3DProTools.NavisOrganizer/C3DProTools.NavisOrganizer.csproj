@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- NWC Organizer's part inside a background Navisworks (build, check, results, look inside). Its own small assembly, so
+	     it loads whatever C3D Pro version is installed in Navisworks; it ships in the organizer's "navis" folder with the
+	     automation host. Navisworks Manage 2026 runs .NET Framework 4.8. -->
+	<PropertyGroup>
+		<TargetFramework>net48</TargetFramework>
+		<PlatformTarget>x64</PlatformTarget>
+		<LangVersion>latest</LangVersion>
+		<Nullable>disable</Nullable>
+		<RootNamespace>C3DProTools.NavisOrganizer</RootNamespace>
+		<NoWarn>MSB3277</NoWarn>
+		<Navisworks2026Dir Condition=" '$(Navisworks2026Dir)' == '' ">C:\Program Files\Autodesk\Navisworks Manage 2026\</Navisworks2026Dir>
+		<NavisDir>$([MSBuild]::EnsureTrailingSlash('$(Navisworks2026Dir)'))</NavisDir>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="..\Shared\OrganizerProtocol.cs" Link="Shared\OrganizerProtocol.cs" />
+		<Compile Include="..\C3DProTools.Navis\ClashMatrix\Logic\MatrixDefinition.cs" Link="Shared\MatrixDefinition.cs" />
+		<Reference Include="System.Xml.Linq" />
+		<Reference Include="Autodesk.Navisworks.Api"><HintPath>$(NavisDir)Autodesk.Navisworks.Api.dll</HintPath><Private>False</Private></Reference>
+		<Reference Include="Autodesk.Navisworks.Clash"><HintPath>$(NavisDir)Autodesk.Navisworks.Clash.dll</HintPath><Private>False</Private></Reference>
+		<ProjectReference Include="..\ClashMatrix.Automation\ClashMatrix.Automation.csproj" ReferenceOutputAssembly="false" />
+	</ItemGroup>
+	<Target Name="CopyHost" AfterTargets="Build">
+		<ItemGroup><Host Include="..\ClashMatrix.Automation\bin\$(Configuration)\net48\ClashMatrix.Automation.exe;..\ClashMatrix.Automation\bin\$(Configuration)\net48\ClashMatrix.Automation.exe.config;..\ClashMatrix.Automation\bin\$(Configuration)\net48\Autodesk.Navisworks.Automation.dll" /></ItemGroup>
+		<Copy SourceFiles="@(Host)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+	</Target>
+</Project>

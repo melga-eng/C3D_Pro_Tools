@@ -61,6 +61,15 @@ Tests always run on copies.
 
 - Latest / IFC models (Navisworks, your request 2026-11-30): proposed utilities come as FCC (shop drawings, latest) and JCB (IFC). Per area, an FCC model replaces the JCB model with the same document number; JCB fills only areas without FCC and is hidden when FCC replaces it everywhere. NWC Organizer adds `[IFC]` copies of the tests whose models differ; Run Clash Tests gets a Latest / IFC choice (IFC uses FCC where no JCB exists). Branches `feature/clash-ifc-models` (here and in NwcOrganizer). **In progress.**
 
+- NWC Organizer rebuilt from scratch (your decision 2026-11-30: the old one is unclear, Codex's work dropped). Its jobs:
+  organize the NWCs, keep them up to date, follow the clash matrix, customize NWFs and tests, show that every test ran and
+  nothing is missed. Design (your yes 2026-12-01): https://claude.ai/artifact/BP1ME75U8enmef6veKWEM3. **Building** on
+  `feature/nwc-organizer` (C3DProTools.Organizer + C3DProTools.NavisOrganizer): one window, 1 Update models, 2 Check,
+  3 Build NWF (saved setups, models and tests per setup), 4 Results; All models, Tests, Clash matrix editor, Settings.
+  Your old decisions are taken over on first start. On a copy of the clash folder: reading inside the models makes 726 of
+  the matrix's 749 tests (the old NWF had 473; existing utilities, enabling works and pavement are now found inside their
+  combined models); only MET Systems JCB (23 tests) has no model.
+
 - Split pipe (your report 2026-11-30): fails sometimes, you suspect pipes whose part list is not in the drawing. And you want it as
   a command: run it, pick the pipe, pick the split points, done. Not started.
 

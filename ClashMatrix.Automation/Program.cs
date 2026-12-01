@@ -10,12 +10,21 @@ namespace ClashMatrix.Automation
     {
         // run <nwf> <plugin.dll|-> <plugin-id> <request.xml> <report.xml> [save-copy.nwf]
         // inspect <files.xml> <plugin.dll|-> <plugin-id> <profiles.xml>
+        // build <plugin.dll> <plugin-id> <request.xml> <report.xml>      (NWC Organizer: append, build, save, reopen, verify)
+        // results <nwf> <plugin.dll> <plugin-id> <report.xml>            (NWC Organizer: read every test of a saved NWF)
         [STAThread]
         static int Main(string[] args)
         {
             NavisworksApplication app = null;
             try
             {
+                if (args.Length == 5 && args[0] == "build") return Build(args[1], args[2], args[3], args[4]);
+                if (args.Length == 5 && args[0] == "results")
+                {
+                    app = new NavisworksApplication(); app.DisableProgress(); app.AddPluginAssembly(Path.GetFullPath(args[2]));
+                    app.OpenFile(Path.GetFullPath(args[1]));
+                    return app.ExecuteAddInPlugin(args[3], "results", "-", Path.GetFullPath(args[4]));
+                }
                 if (args.Length < 5 || (args[0] != "run" && args[0] != "inspect")) throw new ArgumentException("Usage: run <nwf> <plugin.dll|-> <plugin-id> <request.xml> <report.xml> [save-copy.nwf], or inspect <files.xml> <plugin.dll|-> <plugin-id> <profiles.xml>");
                 app = new NavisworksApplication(); app.DisableProgress();
                 if (args[2] != "-") app.AddPluginAssembly(Path.GetFullPath(args[2]));
@@ -58,6 +67,33 @@ namespace ClashMatrix.Automation
                 return 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+            finally { app?.Dispose(); }
+        }
+
+        /// <summary>
+        /// A new NWF: the request's models appended in order, sets and tests made by the plugin, saved to the request's output
+        /// (never over an existing file), reopened and checked by the plugin.
+        /// </summary>
+        static int Build(string plugin, string id, string request, string report)
+        {
+            var root = XDocument.Load(request).Root;
+            string output = Path.GetFullPath((string)root.Attribute("Output")), progress = (string)root.Attribute("Progress") ?? "";
+            void Say(string text) { if (progress.Length > 0) try { File.WriteAllText(progress, text); } catch (IOException) { } }
+            if (File.Exists(output)) throw new IOException("The NWF already exists: " + output);
+            NavisworksApplication app = null;
+            try
+            {
+                app = new NavisworksApplication(); app.DisableProgress(); app.AddPluginAssembly(Path.GetFullPath(plugin));
+                var models = root.Elements("Model").Select(e => e.Value).ToList();
+                for (int i = 0; i < models.Count; i++) { Say("Loading model " + (i + 1) + " of " + models.Count + ": " + Path.GetFileName(models[i])); app.AppendFile(models[i]); }
+                int code = app.ExecuteAddInPlugin(id, "build", Path.GetFullPath(request), Path.GetFullPath(report));
+                if (code != 0) return code;
+                Directory.CreateDirectory(Path.GetDirectoryName(output));
+                app.SaveFile(output);
+                Say("Opening the saved NWF again to check it");
+                app.OpenFile(output);
+                return app.ExecuteAddInPlugin(id, "verify", Path.GetFullPath(request), Path.GetFullPath(report));
+            }
             finally { app?.Dispose(); }
         }
     }
