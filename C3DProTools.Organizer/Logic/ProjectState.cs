@@ -76,6 +76,8 @@ public sealed class ModelFacts
     public DateTime ModifiedUtc { get; set; }
     public List<string> Sources { get; set; } = new();
     public List<string> Layers { get; set; } = new();
+    /// <summary>Why Navisworks could not open the model ("" when it could): not asked again until the file changes.</summary>
+    public string Error { get; set; } = "";
 }
 
 /// <summary>Everything the organizer keeps for a clash project, in 00-Clash Matrix\NWC Organizer\organizer.json.</summary>

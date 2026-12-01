@@ -38,6 +38,14 @@ public static class Cli
                     text.AppendLine("New models: " + scan.New.Count);
                     foreach (var n in scan.New) text.AppendLine("  NEW " + Path.GetFileName(n.File.Path) + " | " + (n.Network.Length > 0 ? n.Network : "?") + " | " + Areas.Letters(n.Areas) + " | " + n.Folder + (n.Note.Length > 0 ? " | " + n.Note : "") + "  from " + n.File.Path);
                     break;
+                case "--update":
+                    // Every newer copy found, as the window's Update button (tests: on a copy of the clash folder).
+                    var found = p.FindUpdates(settings);
+                    var o = Updates.ApplyAll(p.Root, p.State, found.Updates, DateTime.Now, Inventory.SameContent, Progress, p.Save);
+                    text.AppendLine("Updated " + o.Updated + ", same content after download " + o.Same + ", failed " + o.Failed.Count);
+                    foreach (string f in o.Failed) text.AppendLine("  FAILED " + f);
+                    foreach (var u in found.Updates) text.AppendLine("  " + (u.Newer.OnlineOnly ? "cloud " : "local ") + u.Model.Path);
+                    break;
                 case "--inside":
                     int read = Operations.ReadInsides(p, Need(), Progress, CancellationToken.None).GetAwaiter().GetResult();
                     text.AppendLine("Models read inside: " + read + "; facts kept: " + p.State.Facts.Count);

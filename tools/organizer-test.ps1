@@ -2,7 +2,7 @@
    -Step plan | updates | inside | build | results. -Copy reuses an earlier copy (inside / build / results need the same one). #>
 param(
     [string]$Project = 'D:\Pinnacle Working Files\_General Files\01-Clash Matrix Models',
-    [ValidateSet('plan','updates','inside','build','results')][string]$Step = 'plan',
+    [ValidateSet('plan','updates','update','inside','build','results')][string]$Step = 'plan',
     [string]$Copy = '',
     [string]$Setup = '',
     [string]$Nwf = '',
