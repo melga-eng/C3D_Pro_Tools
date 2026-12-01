@@ -8,7 +8,9 @@
 		<!-- bin\Release\C3DProInstaller.msi, where the earlier installer and the install task put it. -->
 		<OutputPath>bin\$(Configuration)\</OutputPath>
 		<!-- ICE61: MajorUpgrade allows the same version on purpose (every rebuild of 1.1.0.0 replaces the installed DLLs). -->
-		<SuppressIces>ICE61</SuppressIces>
+		<SuppressIces>ICE61;ICE38;ICE43;ICE57</SuppressIces>
+		<!-- ICE38/43/57: the NWC Organizer shortcuts go to the all-users Start menu and desktop (per-machine package), with a
+		     per-machine registry key path; these checks assume a per-user install. -->
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -19,5 +21,7 @@
 		<!-- Built first; their outputs are found through $(var.<Project>.TargetPath) in Product.wxs. -->
 		<ProjectReference Include="..\C3D_Pro_Tools\C3D_Pro_Tools.csproj" />
 		<ProjectReference Include="..\C3DProTools.Navis\C3DProTools.Navis.csproj" />
+		<!-- NWC Organizer (2026-12-01): the app and its navis folder (Navisworks part and automation host). -->
+		<ProjectReference Include="..\C3DProTools.Organizer\C3DProTools.Organizer.csproj" />
 	</ItemGroup>
 </Project>
