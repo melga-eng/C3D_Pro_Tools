@@ -263,6 +263,30 @@ namespace C3DProTools.Tests
         }
 
         [Fact]
+        public void ReadOnlyCopiesCanBeUpdatedAndUndone()
+        {
+            // 2026-12-01: Undo failed with "Access denied" because the updated copy kept the download's read-only flag.
+            string root = Temp(), downloads = Temp();
+            var old = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc);
+            string m = @"01-MV\SW00650052000C-C00110-FCC-ZZ-MOD-EL-XX-460202.nwc";
+            string current = Write(Path.Combine(root, m), "v1", old);
+            new FileInfo(current).IsReadOnly = true; // an old copy made read-only earlier
+            string newer = Write(Path.Combine(downloads, Path.GetFileName(m)), "v2", old.AddDays(5));
+            new FileInfo(newer).IsReadOnly = true;   // Desktop Connector downloads are read-only
+            var state = new ProjectState();
+            state.Models.Add(new ModelEntry { Path = m, Areas = { "South" }, Source = newer });
+            var item = new UpdateItem { Model = state.Models[0], Current = FoundFile.Of(current), Newer = FoundFile.Of(newer) };
+            var record = Updates.Apply(root, state, item, new DateTime(2026, 12, 1, 15, 0, 0));
+            Assert.Equal("v2", File.ReadAllText(current));
+            Assert.False(new FileInfo(current).IsReadOnly);
+            new FileInfo(current).IsReadOnly = true;
+            Updates.Undo(root, state, record, new DateTime(2026, 12, 1, 15, 5, 0));
+            Assert.Equal("v1", File.ReadAllText(current));
+            Assert.False(new FileInfo(current).IsReadOnly);
+            new FileInfo(newer).IsReadOnly = false;
+        }
+
+        [Fact]
         public void AnNwcNeverUpdatesAnNwd()
         {
             // 2026-12-01: the pavement 008756.nwd was "updated" with 008756.nwc of the same document; Navisworks could not open it.
