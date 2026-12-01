@@ -355,6 +355,11 @@ namespace C3DProTools.Navis.ClashMatrix
             /// <summary>FILE sets (whole model files, NWC Organizer): the exact original values and where the search looks.</summary>
             public List<string> FileValues { get; set; } = new List<string>();
             public SearchLocations Locations { get; set; } = SearchLocations.DescendantsAndSelf;
+            /// <summary>
+            /// The models a search looks in when it is limited to some (NWC Organizer's area test sides, 2026-12-01): kept
+            /// when the text is edited, so a set for North stays in North's models. Null = every model.
+            /// </summary>
+            public ModelItemCollection Scope { get; set; }
         }
 
         /// <summary>
@@ -374,9 +379,13 @@ namespace C3DProTools.Navis.ClashMatrix
         }
 
         /// <summary>The search a Sets-page row would have with this text (the live count and Save use the same).</summary>
-        public static Search SearchFor(SetRow row, string text) => row.Property == "FILE"
-            ? FileSearch(ModelFiles.FileSetValues(text, row.FileValues), row.Locations)
-            : Search(new MatrixSet { Key = row.Set, Name = row.Set, Property = row.Property, Patterns = text });
+        public static Search SearchFor(SetRow row, string text)
+        {
+            if (row.Property == "FILE") return FileSearch(ModelFiles.FileSetValues(text, row.FileValues), row.Locations);
+            var search = Search(new MatrixSet { Key = row.Set, Name = row.Set, Property = row.Property, Patterns = text });
+            if (row.Scope != null) { search.Selection.Clear(); search.Selection.CopyFrom(row.Scope); }
+            return search;
+        }
 
         /// <summary>Every search set: what it looks for and which loaded models it finds.</summary>
         public static List<SetRow> ReadSets(Document doc)
@@ -457,12 +466,21 @@ namespace C3DProTools.Navis.ClashMatrix
                 string text = ModelFiles.SetText(includes, excluded);
                 // Editable only when rebuilding from the text gives exactly this search (review finding: AND groups, a search
                 // limited to one model or other options would otherwise change meaning on Save).
-                bool same = false;
+                bool same = false; ModelItemCollection scope = null;
                 try { same = search.ValueEquals(Search(new MatrixSet { Key = "check", Name = "check", Property = prop, Patterns = text })); } catch (Exception) { }
+                // A search limited to some models (NWC Organizer's area sets): the same search in the same models.
+                if (!same && search.Selection.HasExplicitSelection)
+                    try
+                    {
+                        var scoped = Search(new MatrixSet { Key = "check", Name = "check", Property = prop, Patterns = text });
+                        scoped.Selection.Clear(); scoped.Selection.CopyFrom(search.Selection.ExplicitSelection);
+                        if (search.ValueEquals(scoped)) { same = true; scope = new ModelItemCollection(); scope.CopyFrom(search.Selection.ExplicitSelection); }
+                    }
+                    catch (Exception) { }
                 if (same)
                 {
-                    row.Property = prop; row.Editable = true;
-                    row.LooksIn = prop == "SRC" ? "Source file" : prop == "LAYER" ? "Layer" : "Name";
+                    row.Property = prop; row.Editable = true; row.Scope = scope;
+                    row.LooksIn = (prop == "SRC" ? "Source file" : prop == "LAYER" ? "Layer" : "Name") + (scope == null ? "" : ", in " + scope.Count + (scope.Count == 1 ? " model" : " models"));
                     row.LooksFor = text;
                     return;
                 }

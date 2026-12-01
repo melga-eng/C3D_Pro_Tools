@@ -70,7 +70,7 @@ public sealed class BuildPage : Page
             U.Line(),
             U.Bar(U.T(plan.Models.Count + " of " + inUse + " models in use · " + plan.Hide.Count + " hidden, " + plan.Transparent.Count + " transparent in Navisworks", 14),
                   U.Link("Choose models for this NWF", () => W.Show(new ModelsPage(W, forSetup: true)))));
-        int off = setup.TestsOff.Count, changed = setup.Clearances.Count;
+        int off = setup.TestsOff.Count, changed = setup.Clearances.Count + setup.AddedClearances.Count;
         var tests = U.Bar(U.Stack(4, U.T("Tests", 15, FontWeights.Bold), U.Muted("From the clash matrix." + (off + changed == 0 ? "" : " This setup turns " + off + (off == 1 ? " test" : " tests") + " off and changes " + changed + (changed == 1 ? " clearance." : " clearances.")))),
             U.Btn("Edit tests", () => W.Show(new TestsPage(W, TestsPage.Show.InNwf, null)), small: true));
 
@@ -156,7 +156,7 @@ public sealed class DonePage : Page
             lines.Add(Line(true, r.Models + " models added"));
             lines.Add(Line(true, r.Sets.ToString("N0") + " selection sets, HIDE and Transparant at the top"));
             lines.Add(Line(true, r.Tests + " clash tests (" + made.Count(t => !t.Clearance) + " hard, " + made.Count(t => t.Clearance) + " clearance)"));
-            lines.Add(Line(true, "Opened again: every test has models on both sides"));
+            lines.Add(Line(true, "Opened again: every test has models on both sides; viewpoint lighting off"));
         }
         else lines.Add(U.T(r.Error.Length > 0 ? r.Error : "The build did not finish.", 14, null, "Danger"));
         foreach (string e in r.EmptyTests.Take(10)) lines.Add(Line(false, "Empty: " + e));

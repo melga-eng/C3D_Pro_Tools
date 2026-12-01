@@ -5,7 +5,9 @@ param(
     [ValidateSet('plan','updates','inside','build','results')][string]$Step = 'plan',
     [string]$Copy = '',
     [string]$Setup = '',
-    [string]$Nwf = ''
+    [string]$Nwf = '',
+    # The app to run, e.g. a second build while the dev one is open on the desktop.
+    [string]$Exe = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -24,7 +26,7 @@ if ($Copy -eq '') {
     }
     Write-Host "Copy: $Copy"
 }
-$exe = Join-Path $repo 'C3DProTools.Organizer\bin\Debug\net10.0-windows\NwcOrganizer.exe'
+$exe = if ($Exe -ne '') { $Exe } else { Join-Path $repo 'C3DProTools.Organizer\bin\Debug\net10.0-windows\NwcOrganizer.exe' }
 $out = Join-Path (Split-Path -Parent $Copy) "$Step.txt"
 $args = @("--$Step", '--root', $Copy, '--out', $out)
 if ($Setup -ne '') { $args += @('--setup', $Setup) }

@@ -194,6 +194,10 @@ namespace C3DProTools.NavisOrganizer
                 data.TestsAddCopy(test);
                 if (++n % 50 == 0) Progress(r, "Making clash tests: " + n + " of " + r.Tests.Count);
             }
+            // Viewpoint lighting off (2026-12-01, your request): the saved NWF opens with no lights.
+            var view = doc.CurrentViewpoint.CreateCopy();
+            view.Lighting = ViewpointLighting.None;
+            doc.CurrentViewpoint.CopyFrom(view);
             Progress(r, "Saving the NWF");
             return new Report { Ok = true, Models = roots.Values.Distinct().Count(), Sets = made.Count, Tests = r.Tests.Count };
         }
@@ -222,8 +226,9 @@ namespace C3DProTools.NavisOrganizer
                 if (++n % 50 == 0) Progress(r, "Checking clash tests: " + n + " of " + tests.Count);
             }
             report.ModelFiles = doc.Models.Where(m => m.RootItem.Parent == null).Select(m => m.FileName).ToList();
-            report.Ok = tests.Count == r.Tests.Count && report.EmptyTests.Count == 0 && report.Models == r.Models.Count;
-            if (!report.Ok) report.Error = "Expected " + r.Models.Count + " models and " + r.Tests.Count + " tests; found " + report.Models + " and " + tests.Count + ", " + report.EmptyTests.Count + " with an empty side.";
+            var lighting = doc.CurrentViewpoint.Value.Lighting;
+            report.Ok = tests.Count == r.Tests.Count && report.EmptyTests.Count == 0 && report.Models == r.Models.Count && lighting == ViewpointLighting.None;
+            if (!report.Ok) report.Error = "Expected " + r.Models.Count + " models and " + r.Tests.Count + " tests with lighting off; found " + report.Models + " and " + tests.Count + ", " + report.EmptyTests.Count + " with an empty side, lighting " + lighting + ".";
             return report;
         }
 

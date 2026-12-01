@@ -111,6 +111,8 @@ namespace C3DProTools.Navis
         private readonly ComboBox _tArea = new ComboBox { Width = 90, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 10, 4) };
         private readonly ComboBox _tModels = new ComboBox { Width = 75, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 10, 4) };
         private readonly ComboBox _tType = new ComboBox { Width = 90, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 10, 4) };
+        // Wet / Dry / Other partner (2026-12-01), read from the test name as NWC Organizer and Run Clash Tests do.
+        private readonly ComboBox _tKind = new ComboBox { Width = 70, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 0, 10, 4) };
         private readonly CheckBox _tWith = new CheckBox { Text = "With clashes only", AutoSize = true, Checked = true, Margin = new Padding(0, 3, 0, 4) };
         private readonly Label _tCount = new Label { AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139) };
         private const string AnyChoice = "All";
@@ -322,15 +324,16 @@ namespace C3DProTools.Navis
             tf.Controls.Add(tHead, 0, 0); tf.SetColumnSpan(tHead, 4);
             tf.Controls.Add(TL("Find"), 0, 1); tf.Controls.Add(_tFind, 1, 1);
             tf.Controls.Add(TL("Network"), 2, 1); tf.Controls.Add(_tNetwork, 3, 1);
-            var tRow = Row(TL("Area"), _tArea, TL("Models"), _tModels, TL("Type"), _tType, _tWith);
+            var tRow = Row(TL("Area"), _tArea, TL("Models"), _tModels, TL("Type"), _tType, TL("Partner"), _tKind, _tWith);
             tf.Controls.Add(tRow, 0, 2); tf.SetColumnSpan(tRow, 4);
             new ToolTip().SetToolTip(_tFind, "Words in the test name, any order: \"mv storm\".  Leave out: \"-clr\".  Wildcard: \"B_*AGL\".  Esc clears.");
             _tFind.TextChanged += (s, e) => ShowReviewTests();
             _tFind.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { _tFind.Clear(); e.SuppressKeyPress = true; } };
-            foreach (ComboBox c in new[] { _tNetwork, _tArea, _tModels, _tType }) c.SelectedIndexChanged += (s, e) => ShowReviewTests();
+            foreach (ComboBox c in new[] { _tNetwork, _tArea, _tModels, _tType, _tKind }) c.SelectedIndexChanged += (s, e) => ShowReviewTests();
             _tWith.CheckedChanged += (s, e) => ShowReviewTests();
             _tModels.Items.AddRange(new object[] { "All", "Latest", "IFC" }); _tModels.SelectedIndex = 0;
             _tType.Items.AddRange(new object[] { "All", "Hard", "Clearance" }); _tType.SelectedIndex = 0;
+            _tKind.Items.AddRange(new object[] { "All", Shared.PartnerKind.Wet, Shared.PartnerKind.Dry, Shared.PartnerKind.Other }); _tKind.SelectedIndex = 0;
             t.Controls.Add(tf);
 
             var pick = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 5, Margin = new Padding(0, 0, 0, 6) };
@@ -439,14 +442,15 @@ namespace C3DProTools.Navis
             if (_refilling) return;
             var currentItem = _groupTest.SelectedItem as TestItem;
             Guid? current = currentItem?.Id;
-            string net = _tNetwork.SelectedItem as string, area = _tArea.SelectedItem as string, models = _tModels.SelectedItem as string, type = _tType.SelectedItem as string;
+            string net = _tNetwork.SelectedItem as string, area = _tArea.SelectedItem as string, models = _tModels.SelectedItem as string, type = _tType.SelectedItem as string, kind = _tKind.SelectedItem as string;
             var shown = _all.Where(x =>
                 (!_tWith.Checked || x.Count > 0) &&
                 ClashGrouping.TestMatches(x.Name, _tFind.Text) &&
                 (net == null || net == AnyChoice || ClashMatrix.TestNames.NetworkOf(x.Name).Equals(net, StringComparison.OrdinalIgnoreCase)) &&
                 (area == null || area == AnyChoice || ClashMatrix.TestNames.AreaOf(x.Name).Equals(area, StringComparison.OrdinalIgnoreCase)) &&
                 (models == null || models == "All" || (models == "IFC") == ClashMatrix.TestNames.IsIfc(x.Name)) &&
-                (type == null || type == "All" || (type == "Clearance") == x.Clearance)).ToList();
+                (type == null || type == "All" || (type == "Clearance") == x.Clearance) &&
+                (kind == null || kind == "All" || Shared.PartnerKind.Of(x.Name) == kind)).ToList();
             // Several tests at once (2026-11-30, your request): the first entry puts every test shown in one list.
             var items = new List<TestItem>();
             if (shown.Count > 1) items.Add(TestItem.AllOf(shown));

@@ -23,6 +23,7 @@
 		<Compile Include="..\Shared\WordSearch.cs" Link="Shared\WordSearch.cs" />
 		<Compile Include="..\Shared\NavisLinkProtocol.cs" Link="Shared\NavisLinkProtocol.cs" />
 		<Compile Include="..\Shared\C3DProLogger.cs" Link="Shared\C3DProLogger.cs" />
+		<Compile Include="..\Shared\PartnerKind.cs" Link="Shared\PartnerKind.cs" />
 	</ItemGroup>
 	<ItemGroup>
 		<!-- The C3D Pro tab: the layout beside the add-in and in en-US (Navisworks looks in the culture folder first), the icons beside it. -->
