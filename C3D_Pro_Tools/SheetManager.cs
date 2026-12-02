@@ -569,7 +569,52 @@ namespace C3DProTools
             // Its box is the cell and it fills it (review finding: a triangle has the tile's box but half its area).
             double area;
             try { area = h.Area; } catch (Exception) { area = 0; }
-            return Features.Sheets.Application.KeyMapGeometry.Covers(Box(h), cell, s.MapPitch) && area >= 0.9 * s.MapPitch.dx * s.MapPitch.dy;
+            return Features.Sheets.Application.KeyMapGeometry.Covers(Box(h), cell, s.MapPitch) && area >= 0.9 * s.MapPitch.dx * s.MapPitch.dy && PatternFillsBox(h);
+        }
+
+        /// <summary>
+        /// True when the hatch's drawn pattern reaches all four corners of its box (a corner box a third of its size each). A
+        /// key map hatch made before 2026-12-02 could have the right outline but its pattern only over the triangle of three
+        /// corners (your tile 145): one corner then has no line at all, whichever way the pattern runs (review findings 1, 2).
+        /// A hatch with too few pattern lines to judge (solid fill, a very coarse pattern) counts as filling.
+        /// </summary>
+        private static bool PatternFillsBox(Hatch h)
+        {
+            var (minX, minY, maxX, maxY) = Box(h);
+            double w = maxX - minX, ht = maxY - minY;
+            if (w <= 0 || ht <= 0) return true;
+            var pieces = new DBObjectCollection();
+            try { h.Explode(pieces); }
+            catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { return true; }
+            double cw = w / 3, ch = ht / 3;
+            var corners = new[] { (minX, minY), (maxX - cw, minY), (maxX - cw, maxY - ch), (minX, maxY - ch) };
+            bool[] hit = new bool[4];
+            int lines = 0;
+            foreach (DBObject o in pieces)
+            {
+                if (o is Line l)
+                {
+                    lines++;
+                    for (int k = 0; k < 4; k++)
+                        if (!hit[k] && SegmentHitsBox(l.StartPoint, l.EndPoint, corners[k].Item1, corners[k].Item2, corners[k].Item1 + cw, corners[k].Item2 + ch)) hit[k] = true;
+                }
+                o.Dispose();
+            }
+            return lines < 8 || hit.All(x => x);
+        }
+
+        /// <summary>True when the segment passes through the box (Liang-Barsky clipping, in plan).</summary>
+        internal static bool SegmentHitsBox(Point3d a, Point3d b, double x0, double y0, double x1, double y1)
+        {
+            double t0 = 0, t1 = 1, dx = b.X - a.X, dy = b.Y - a.Y;
+            foreach ((double pp, double q) in new[] { (-dx, a.X - x0), (dx, x1 - a.X), (-dy, a.Y - y0), (dy, y1 - a.Y) })
+            {
+                if (Math.Abs(pp) < 1e-12) { if (q < 0) return false; continue; }
+                double r = q / pp;
+                if (pp < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+                else { if (r < t0) return false; if (r < t1) t1 = r; }
+            }
+            return t0 <= t1;
         }
 
         /// <summary>
@@ -594,9 +639,13 @@ namespace C3DProTools
             look.ApplyTo(h);
             btr.AppendEntity(h);
             tr.AddNewlyCreatedDBObject(h, true);
-            // Four corners (a repeated first corner gives eInvalidInput); the loop closes by itself.
-            var pts = new Point2dCollection { new Point2d(cell.minX, cell.minY), new Point2d(cell.maxX, cell.minY), new Point2d(cell.maxX, cell.maxY), new Point2d(cell.minX, cell.maxY) };
-            h.AppendLoop(HatchLoopTypes.External | HatchLoopTypes.Polyline, pts, new DoubleCollection(new double[] { 0, 0, 0, 0 }));
+            // Four line edges, closed. Four polyline corners left the closing edge to AutoCAD, and the first fill was only the
+            // triangle of the first three corners until a grip edit rebuilt it (your report 2026-12-02, tile 145).
+            var corners = new[] { new Point2d(cell.minX, cell.minY), new Point2d(cell.maxX, cell.minY), new Point2d(cell.maxX, cell.maxY), new Point2d(cell.minX, cell.maxY) };
+            var edges = new Curve2dCollection();
+            var types = new IntegerCollection();
+            for (int i = 0; i < 4; i++) { edges.Add(new LineSegment2d(corners[i], corners[(i + 1) % 4])); types.Add(1); }   // 1 = line
+            h.AppendLoop(HatchLoopTypes.External, edges, types);
             h.EvaluateHatch(true);
             foreach (ObjectId old in s.MapHatchIds.Where(id => !id.IsErased)) tr.GetObject(old, OpenMode.ForWrite).Erase();
             s.MapHatchIds.Clear();
