@@ -68,18 +68,37 @@ namespace C3DProTools.Tests
             double twist = -Turn;
             List<Pt> a = Box(-10, 262, 355, 554), b = Box(335, 262, 700, 554), c = Box(-10, -10, 355, 282), far = Box(690, 280, 1050, 560);
             var others = new List<IReadOnlyList<Pt>> { b, c, far };
-            Dictionary<string, int> n = TileCoverage.ViewNeighbours(a, twist, others);
-            Assert.Equal(0, n["R"]);
-            Assert.Equal(1, n["D"]);
+            Dictionary<string, List<int>> n = TileCoverage.ViewNeighbours(a, twist, others);
+            Assert.Equal(new[] { 0 }, n["R"]);
+            Assert.Equal(new[] { 1 }, n["D"]);
             Assert.False(n.ContainsKey("L") || n.ContainsKey("U"));
             // The route view meets b's right side.
-            Assert.Equal(0, TileCoverage.ViewNeighbours(b, twist, new List<IReadOnlyList<Pt>> { far })["R"]);
+            Assert.Equal(new[] { 0 }, TileCoverage.ViewNeighbours(b, twist, new List<IReadOnlyList<Pt>> { far })["R"]);
             // Corner to corner (c and b) is not a neighbour.
             Assert.Empty(TileCoverage.ViewNeighbours(c, twist, new List<IReadOnlyList<Pt>> { b }));
             // Views that only touch (no overlap) still meet.
-            Assert.Equal(0, TileCoverage.ViewNeighbours(Box(0, 0, 100, 100), twist, new List<IReadOnlyList<Pt>> { Box(100, 0, 200, 100) })["R"]);
+            Assert.Equal(new[] { 0 }, TileCoverage.ViewNeighbours(Box(0, 0, 100, 100), twist, new List<IReadOnlyList<Pt>> { Box(100, 0, 200, 100) })["R"]);
             // Turned the other way round, right and left swap.
-            Assert.Equal(0, TileCoverage.ViewNeighbours(a, twist + Math.PI, others)["L"]);
+            Assert.Equal(new[] { 0 }, TileCoverage.ViewNeighbours(a, twist + Math.PI, others)["L"]);
+        }
+
+        [Fact]
+        public void SecondReview_WideViews_Duplicates_TwoOnOneSide_ConcaveClips()
+        {
+            double twist = -Turn;
+            // A wide view (500 x 250) and one the same size over the outer half of its top edge, overlapping 30 % of its height:
+            // it is above (U), not to the right.
+            List<Pt> wide = Box(0, 0, 500, 250);
+            var n = TileCoverage.ViewNeighbours(wide, twist, new List<IReadOnlyList<Pt>> { Box(250, 175, 750, 425) });
+            Assert.True(n.ContainsKey("U") && !n.ContainsKey("R"), string.Join(",", n.Keys));
+            // A duplicate view of the same area is no neighbour.
+            Assert.Empty(TileCoverage.ViewNeighbours(wide, twist, new List<IReadOnlyList<Pt>> { Box(0, 0, 500, 250) }));
+            // Two views each meeting the right side: both listed (left to you).
+            var two = TileCoverage.ViewNeighbours(wide, twist, new List<IReadOnlyList<Pt>> { Box(490, 0, 900, 120), Box(490, 130, 900, 250) });
+            Assert.Equal(2, two["R"].Count);
+            // An L-shaped (concave) clipped view takes no part.
+            List<Pt> ell = new List<Pt> { At(500, 0), At(900, 0), At(900, 250), At(700, 250), At(700, 100), At(500, 100) };
+            Assert.Empty(TileCoverage.ViewNeighbours(wide, twist, new List<IReadOnlyList<Pt>> { ell }));
         }
 
         [Fact]

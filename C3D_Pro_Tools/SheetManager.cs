@@ -832,8 +832,8 @@ namespace C3DProTools
         {
             if (s.ViewportId.IsNull || s.ViewOutline == null) return null;
             List<SheetRecord> others = sheets.Where(x => x != s && x.IsPart && x.ViewOutline != null).ToList();
-            Dictionary<string, int> found = Features.Sheets.Application.TileCoverage.ViewNeighbours(s.ViewOutline, s.Twist, others.Select(x => (IReadOnlyList<Features.Sheets.Application.Pt>)x.ViewOutline).ToList());
-            return found.ToDictionary(kv => kv.Key, kv => new List<SheetRecord> { others[kv.Value] });
+            Dictionary<string, List<int>> found = Features.Sheets.Application.TileCoverage.ViewNeighbours(s.ViewOutline, s.Twist, others.Select(x => (IReadOnlyList<Features.Sheets.Application.Pt>)x.ViewOutline).ToList());
+            return found.ToDictionary(kv => kv.Key, kv => kv.Value.Select(i => others[i]).ToList());
         }
 
         /// <summary>The sheet's part in the tiles drawing (by its tile-part name), or null.</summary>

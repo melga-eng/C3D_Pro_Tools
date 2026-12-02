@@ -59,16 +59,17 @@ public sealed class SheetsDrawingTest
             using DocumentLock l = Doc.LockDocument();
             using Transaction tr = Doc.Database.TransactionManager.StartTransaction();
             Before.Clear();
-            // Links you made between views that do not meet (a route jump, 145-D to 146-B 320 m apart) cannot come from the
-            // views: they are kept, and Fix must leave them as they are.
+            // Links you made between views that do not meet (a route jump, 145-D to 146-B 320 m apart, or a diagonal) cannot
+            // come from the views: they are kept, and Fix must leave them as they are.
             var jumps = new HashSet<string>();
             {
                 var rx = new Regex(@"SEE DRAWING (?<n>\S+)");
                 List<C3DProTools.SheetRecord> recs = C3DProTools.SheetManager.Read(tr, Doc.Database, new C3DProTools.SheetProfile());
                 foreach (var r in recs.Where(x => x.ViewOutline != null))
                     foreach (string tag in Tags)
-                        if (rx.Match(r.Attr(tag)) is Match m && m.Success && recs.FirstOrDefault(x => x.Layout == m.Groups["n"].Value) is C3DProTools.SheetRecord n && n.ViewOutline != null
-                            && Math.Min(r.ViewOutline.Min(q => Seg(n.ViewOutline, q)), n.ViewOutline.Min(q => Seg(r.ViewOutline, q))) > 1.0)
+                        // Kept: a link to a sheet whose view does not meet this one's on any side (a route jump, or a diagonal).
+                        if (rx.Match(r.Attr(tag)) is Match m && m.Success && recs.FirstOrDefault(x => x.Layout == m.Groups["n"].Value) is C3DProTools.SheetRecord n
+                            && !(C3DProTools.SheetManager.NeighbourSides(recs, r, new C3DProTools.SheetProfile())?.Values.Any(v => v.Contains(n)) ?? false))
                             jumps.Add(r.Layout + "|" + tag);
             }
             var all = Sheets(tr, OpenMode.ForWrite).ToList();

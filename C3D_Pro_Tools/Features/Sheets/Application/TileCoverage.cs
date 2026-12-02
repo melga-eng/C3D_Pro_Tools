@@ -66,37 +66,46 @@ namespace C3DProTools.Features.Sheets.Application
 
         /// <summary>
         /// The sheets whose views continue this one's (your sheets 2026-12-02: a route sheet continues on the sheet whose view
-        /// meets its own, whatever tile parts they show, 145-D to 146-B). Two views are beside each other when they overlap
-        /// or touch along at least <paramref name="minShare"/> of the side they meet on (a corner touch is not enough). The side
-        /// is where the other view lies on this sheet's paper (model turned by the twist). One per side: the longest meeting.
-        /// Returns the index of the other view by side ("R", "L", "U", "D").
+        /// meets its own, whatever tile parts they show). Two views are beside each other when they overlap or touch along at
+        /// least <paramref name="minShare"/> of the side they meet on (a corner touch is not enough). The side is where the
+        /// meeting lies on this sheet's paper (model turned by the twist), measured against this view's own width and height,
+        /// so a wide view's top neighbour is never taken for a right one (second review 1). Views lying over each other (the
+        /// meeting is half of either or more: a duplicate or an inset) are not neighbours (2). A view clipped to a concave
+        /// outline takes no part: its links stay as you set them (3). Returns every view meeting each side; one per side is
+        /// the tool's to write, two are left to you.
         /// </summary>
-        public static Dictionary<string, int> ViewNeighbours(IReadOnlyList<Pt> mine, double twist, IList<IReadOnlyList<Pt>> others, double minShare = 0.3)
+        public static Dictionary<string, List<int>> ViewNeighbours(IReadOnlyList<Pt> mine, double twist, IList<IReadOnlyList<Pt>> others, double minShare = 0.3)
         {
-            var best = new Dictionary<string, (int index, double share)>();
-            if (mine == null || mine.Count < 3) return new Dictionary<string, int>();
+            var found = new Dictionary<string, List<int>>();
+            if (mine == null || mine.Count < 3 || !Convex(mine)) return found;
             List<Pt> Paper(IEnumerable<Pt> pts) => pts.Select(p => new Pt(p.X * Math.Cos(twist) - p.Y * Math.Sin(twist), p.X * Math.Sin(twist) + p.Y * Math.Cos(twist))).ToList();
             List<Pt> me = Paper(mine);
             double w = me.Max(p => p.X) - me.Min(p => p.X), h = me.Max(p => p.Y) - me.Min(p => p.Y);
-            if (w <= 0 || h <= 0) return new Dictionary<string, int>();
-            Pt c = Centre(me);
+            if (w <= 0 || h <= 0) return found;
+            double myArea = Math.Abs(Area(me));
+            Pt c = new Pt((me.Max(p => p.X) + me.Min(p => p.X)) / 2, (me.Max(p => p.Y) + me.Min(p => p.Y)) / 2);
             for (int j = 0; j < others.Count; j++)
             {
-                if (others[j] == null || others[j].Count < 3) continue;
+                if (others[j] == null || others[j].Count < 3 || !Convex(others[j])) continue;
                 List<Pt> them = Paper(others[j]);
                 // Views that only touch get a hair's width (a thousandth of this view's size) so their meeting has an area.
-                List<Pt> grown = Grow(Hull(them), 0.001 * Math.Max(w, h));
-                List<Pt> meet = Clip(me, grown);
-                if (meet.Count < 3 || Math.Abs(Area(meet)) <= 0) continue;
-                Pt o = Centre(them);
-                double dx = o.X - c.X, dy = o.Y - c.Y;
-                string side = Math.Abs(dx) >= Math.Abs(dy) ? (dx >= 0 ? "R" : "L") : (dy >= 0 ? "U" : "D");
+                List<Pt> meet = Clip(me, Grow(Hull(them), 0.001 * Math.Max(w, h)));
+                double meetArea = Math.Abs(Area(meet));
+                if (meet.Count < 3 || meetArea <= 0) continue;
+                if (meetArea >= 0.5 * Math.Min(myArea, Math.Abs(Area(them)))) continue;
+                // Where the meeting lies, as a share of half this view's width and height from its centre.
+                double mx = (meet.Max(p => p.X) + meet.Min(p => p.X)) / 2, my = (meet.Max(p => p.Y) + meet.Min(p => p.Y)) / 2;
+                double u = (mx - c.X) / (w / 2), v = (my - c.Y) / (h / 2);
+                string side = Math.Abs(u) >= Math.Abs(v) ? (u >= 0 ? "R" : "L") : (v >= 0 ? "U" : "D");
                 double share = side == "R" || side == "L" ? (meet.Max(p => p.Y) - meet.Min(p => p.Y)) / h : (meet.Max(p => p.X) - meet.Min(p => p.X)) / w;
                 if (share < minShare) continue;
-                if (!best.TryGetValue(side, out var have) || share > have.share) best[side] = (j, share);
+                if (!found.TryGetValue(side, out var list)) found[side] = list = new List<int>();
+                list.Add(j);
             }
-            return best.ToDictionary(kv => kv.Key, kv => kv.Value.index);
+            return found;
         }
+
+        private static bool Convex(IReadOnlyList<Pt> poly) => Math.Abs(Area(poly)) >= 0.98 * Math.Abs(Area(Hull(poly)));
 
         /// <summary>The convex hull (monotone chain), counter-clockwise.</summary>
         private static List<Pt> Hull(IReadOnlyList<Pt> pts)
