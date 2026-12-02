@@ -26,6 +26,28 @@ namespace C3DProTools.Features.Standards
         internal static StyleNamesPlan Pending;
         internal static OpResult LastResult;
 
+        /// <summary>The window. One drawing: the reviewed plan is applied by C3DPROSTYLENAMESAPPLY after it closes (one UNDO step).</summary>
+        [CommandMethod("C3DPRO", "StyleNames", CommandFlags.Session)]
+        public void Window()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            try
+            {
+                using (FormStyleNames f = new FormStyleNames(doc))
+                {
+                    Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f);
+                    if (f.Approved == null || doc == null) return;
+                    Pending = f.Approved;
+                    doc.SendStringToExecute("C3DPROSTYLENAMESAPPLY ", true, false, false);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                C3DProLogger.Error("Style names window failed", ex);
+                doc?.Editor.WriteMessage("\nStyle Names error: " + ex.Message);
+            }
+        }
+
         [CommandMethod("C3DPRO", "C3DPROSTYLENAMES", CommandFlags.Modal)]
         public void Current()
         {
@@ -65,6 +87,7 @@ namespace C3DProTools.Features.Standards
             {
                 LastResult = StyleNames.Apply(plan);
                 ed?.WriteMessage($"\nStyle names: {LastResult.Changed} changed, {LastResult.Skipped} skipped, {LastResult.Failed} not done. UNDO puts it all back.");
+                FormStyleNames.ShowResult(LastResult);
             }
             catch (System.Exception ex)
             {

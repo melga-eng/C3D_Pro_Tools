@@ -110,7 +110,8 @@ namespace C3DProTools.Features.Standards
                     Name = i.Name,
                     Uses = i.Uses,
                     Child = i.IsChild,
-                    Protected = i.Protected
+                    // A name with "|" belongs to an attached xref: it comes from that drawing and cannot be renamed here.
+                    Protected = i.Protected || i.Name.IndexOf('|') >= 0
                 };
                 entries.Add(e);
                 if (map != null) map[e] = i;

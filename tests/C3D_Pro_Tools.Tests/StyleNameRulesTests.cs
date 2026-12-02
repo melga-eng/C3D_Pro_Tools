@@ -196,6 +196,19 @@ namespace C3DProTools.Tests
             Assert.DoesNotContain(found, r => r.prefix.Prefix == "ONE_");
         }
 
+        [Fact]
+        public void FindPrefixesAcrossDrawingsListsButDoesNotTickOneOffNames()
+        {
+            // ISO-25 (a default dimension style) in every drawing is a name, not a company's prefix.
+            var a = new[] { Entry("ISO-25"), Entry("FCC_A"), Entry("FCC_B") };
+            var b = new[] { Entry("ISO-25"), Entry("FCC_C") };
+            var found = StyleNameRules.FindPrefixes(new[] { a, b }, target: "KSIA_", minStyles: 2);
+            var iso = Assert.Single(found, r => r.prefix.Prefix == "ISO-");
+            Assert.False(iso.prefix.Suggested);
+            Assert.Equal(2, iso.drawings);
+            Assert.True(Assert.Single(found, r => r.prefix.Prefix == "FCC_").prefix.Suggested);
+        }
+
         // ── Rule 2: NewName ───────────────────────────────────────────────────────
 
         [Theory]

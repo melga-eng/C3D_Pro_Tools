@@ -110,10 +110,55 @@ namespace C3DProTools.Features.Standards
             return true;
         }
 
+        /// <summary>
+        /// A Civil 3D style starts with an information block, a count then (code, value) entries: its name, description, the
+        /// name it was first made with ("New Style"), and its creation and change dates as 8-byte values. None of it is the look,
+        /// and copies differ there (checked on the FCC model 048499, 2026-12-02: JCB_No Rules and KSIA_No Rules differed only
+        /// there). An entry is left out only when its code is followed by a value of the kind that code holds; the count is
+        /// written as "(count)" because a left-out entry changes it.
+        /// </summary>
+        private static readonly Dictionary<long, string> InfoCodes = new Dictionary<long, string>
+        {
+            [67113056] = "s", [67112968] = "s", [67112976] = "s", [369102879] = "ys", [369102878] = "ys"
+        };
+        private long _pendingCode = -1;
+        private bool _countMarked;
+
+        /// <summary>True when this value is the value of an information entry (then neither it nor its code is recorded).</summary>
+        private bool InfoValue(string kind, byte[] bytes = null)
+        {
+            if (_pendingCode < 0) return false;
+            string want = InfoCodes[_pendingCode];
+            long code = _pendingCode;
+            _pendingCode = -1;
+            if (kind == want && (kind != "ys" || bytes?.Length == 8)) { _position++; return true; }
+            T("i", code.ToString(CultureInfo.InvariantCulture));   // not an entry after all: the code was a value
+            return false;
+        }
+
+        private bool InfoCode(long value)
+        {
+            if (!InfoCodes.ContainsKey(value)) return false;
+            if (_pendingCode >= 0) T("i", _pendingCode.ToString(CultureInfo.InvariantCulture));
+            if (!_countMarked && _tokens.Count > 0 && _tokens[_tokens.Count - 1].StartsWith("i:", StringComparison.Ordinal))
+            {
+                _tokens[_tokens.Count - 1] = "i:(count)";
+                _countMarked = true;
+            }
+            _pendingCode = value;
+            _position++;
+            return true;
+        }
+
         /// <summary>The parts the object owns, compared by their content.</summary>
         public List<ObjectId> Owned { get; } = new List<ObjectId>();
 
-        private void T(string kind, string value) { _tokens.Add(kind + ":" + value); _position++; }
+        private void T(string kind, string value)
+        {
+            if (_pendingCode >= 0) { long c = _pendingCode; _pendingCode = -1; _tokens.Add("i:" + c.ToString(CultureInfo.InvariantCulture)); }
+            _tokens.Add(kind + ":" + value);
+            _position++;
+        }
         private static string D(double v) => v.ToString("R", CultureInfo.InvariantCulture);
         private void Id(string kind, ObjectId id)
         {
@@ -131,22 +176,30 @@ namespace C3DProTools.Features.Standards
         public override void WriteBinaryChunk(byte[] chunk) => T("bin", Convert.ToBase64String(chunk ?? Array.Empty<byte>()));
         public override void WriteBoolean(bool value) => T("b", value ? "1" : "0");
         public override void WriteByte(byte value) => T("y", value.ToString(CultureInfo.InvariantCulture));
-        public override void WriteBytes(byte[] value) => T("ys", Convert.ToBase64String(value ?? Array.Empty<byte>()));
+        public override void WriteBytes(byte[] value) { if (!InfoValue("ys", value)) T("ys", Convert.ToBase64String(value ?? Array.Empty<byte>())); }
         public override void WriteDouble(double value) => T("d", D(value));
         public override void WriteHandle(Handle handle) => T("h", "self");
         public override void WriteHardOwnershipId(ObjectId value) { if (!value.IsNull) Owned.Add(value); T("ho", value.IsNull ? "0" : "part"); }
         public override void WriteHardPointerId(ObjectId value) => Id("hp", value);
         public override void WriteInt16(short value) => T("i", value.ToString(CultureInfo.InvariantCulture));
-        public override void WriteInt32(int value) { if (!IsSerial(value < 0 ? (uint)value : value)) T("i", value.ToString(CultureInfo.InvariantCulture)); }
+        public override void WriteInt32(int value)
+        {
+            if (InfoValue("i")) return;
+            if (!IsSerial(value < 0 ? (uint)value : value) && !InfoCode(value)) T("i", value.ToString(CultureInfo.InvariantCulture));
+        }
         public override void WriteInt64(long value) => T("i", value.ToString(CultureInfo.InvariantCulture));
         public override void WritePoint2d(Point2d value) => T("p2", D(value.X) + "," + D(value.Y));
         public override void WritePoint3d(Point3d value) => T("p3", D(value.X) + "," + D(value.Y) + "," + D(value.Z));
         public override void WriteScale3d(Scale3d value) => T("s3", D(value.X) + "," + D(value.Y) + "," + D(value.Z));
         public override void WriteSoftOwnershipId(ObjectId value) { if (!value.IsNull) Owned.Add(value); T("so", value.IsNull ? "0" : "part"); }
         public override void WriteSoftPointerId(ObjectId value) => Id("sp", value);
-        public override void WriteString(string value) => T("s", value != null && _skip.Contains(value) ? "(name)" : value ?? "");
+        public override void WriteString(string value) { if (!InfoValue("s")) T("s", value != null && _skip.Contains(value) ? "(name)" : value ?? ""); }
         public override void WriteUInt16(ushort value) => T("i", value.ToString(CultureInfo.InvariantCulture));
-        public override void WriteUInt32(uint value) { if (!IsSerial(value)) T("i", value.ToString(CultureInfo.InvariantCulture)); }
+        public override void WriteUInt32(uint value)
+        {
+            if (InfoValue("i")) return;
+            if (!IsSerial(value) && !InfoCode(value)) T("i", value.ToString(CultureInfo.InvariantCulture));
+        }
         public override void WriteUInt64(ulong value) => T("i", value.ToString(CultureInfo.InvariantCulture));
         public override void WriteVector2d(Vector2d value) => T("v2", D(value.X) + "," + D(value.Y));
         public override void WriteVector3d(Vector3d value) => T("v3", D(value.X) + "," + D(value.Y) + "," + D(value.Z));

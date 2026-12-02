@@ -162,14 +162,20 @@ namespace C3DProTools.Features.Standards
             return found.OrderByDescending(f => f.IsTarget ? -1 : f.Styles).ThenBy(f => f.Prefix, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        /// <summary>The prefixes found across several drawings: the same prefix in each drawing is one row, counted per drawing.</summary>
+        /// <summary>
+        /// The prefixes found across several drawings: the same prefix in each drawing is one row, counted per drawing. A prefix is
+        /// ticked at first only when one drawing has it on at least <paramref name="minStyles"/> styles: a one-off name repeated in
+        /// every drawing ("ISO-25", "KSIA-G-TITLEBLOCK", seen in the batch test 2026-12-02) is listed, not ticked.
+        /// </summary>
         public static List<(FoundPrefix prefix, int drawings)> FindPrefixes(IEnumerable<IEnumerable<StyleNameEntry>> drawings, string target, int minStyles = 2)
         {
             Dictionary<string, (FoundPrefix sum, int drawings)> all = new Dictionary<string, (FoundPrefix, int)>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, int> most = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (IEnumerable<StyleNameEntry> drawing in drawings)
                 foreach (FoundPrefix f in FindPrefixes(drawing, target, 1))
                 {
-                    if (!all.TryGetValue(f.Prefix, out var row)) { all[f.Prefix] = (f, 1); continue; }
+                    most[f.Prefix] = Math.Max(most.TryGetValue(f.Prefix, out int m) ? m : 0, f.Styles);
+                    if (!all.TryGetValue(f.Prefix, out var row)) { all[f.Prefix] = (FoundPrefixCopy(f), 1); continue; }
                     row.sum.Styles += f.Styles;
                     row.sum.Kinds = Math.Max(row.sum.Kinds, f.Kinds);
                     foreach (string e in f.Examples)
@@ -178,9 +184,21 @@ namespace C3DProTools.Features.Standards
                 }
             return all.Values
                 .Where(r => r.sum.Styles >= minStyles || r.sum.IsTarget || r.sum.Prefix == BoundXref || r.sum.Prefix == DrawingNumber)
+                .Select(r =>
+                {
+                    bool marker = r.sum.Prefix == BoundXref || r.sum.Prefix == DrawingNumber;
+                    r.sum.Suggested = r.sum.Suggested && (marker || most[r.sum.Prefix] >= minStyles);
+                    return r;
+                })
                 .OrderByDescending(r => r.sum.IsTarget ? -1 : r.sum.Styles).ThenBy(r => r.sum.Prefix, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
+
+        private static FoundPrefix FoundPrefixCopy(FoundPrefix f) => new FoundPrefix
+        {
+            Prefix = f.Prefix, Label = f.Label, Styles = f.Styles, Kinds = f.Kinds, Examples = new List<string>(f.Examples),
+            Suggested = f.Suggested, IsTarget = f.IsTarget
+        };
 
         /// <summary>The name a style gets under the rule (its own name when nothing applies).</summary>
         public static string NewName(string name, StyleNameRule rule)

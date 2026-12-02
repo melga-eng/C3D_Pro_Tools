@@ -7,6 +7,7 @@ using Autodesk.AutoCAD.Runtime;
 using Autodesk.Civil.ApplicationServices;
 using Autodesk.Civil.DatabaseServices;
 using Autodesk.Civil.DatabaseServices.Styles;
+using C3DProTools;
 using C3DProTools.Features.Standards;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Core.Application;
 
@@ -96,6 +97,32 @@ namespace C3DProTools.DrawingTests
                 Say($"STYLE-NAMES-PREPARED {Seeded.Count} styles, {Pipes.Count} pipes");
             }
             catch (System.Exception ex) { Say("STYLE-NAMES-FAIL prepare: " + ex.Message); }
+        }
+
+        /// <summary>Diagnostic: the values where two styles' looks differ ("nameA|nameB", same collection).</summary>
+        [CommandMethod("C3DPROSTYLENAMESDIFF")]
+        public void Diff()
+        {
+            Autodesk.AutoCAD.EditorInput.Editor ed = AcadApp.DocumentManager.MdiActiveDocument.Editor;
+            var pr = ed.GetString(new Autodesk.AutoCAD.EditorInput.PromptStringOptions("\nTwo style names A|B: ") { AllowSpaces = true });
+            if (pr.Status != Autodesk.AutoCAD.EditorInput.PromptStatus.OK) return;
+            string[] names = pr.StringResult.Split('|');
+            Database db = AcadApp.DocumentManager.MdiActiveDocument.Database;
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                List<StyleItem> items = StyleCatalog.Build(db, tr);
+                foreach (StyleItem a in items.Where(i => i.Name == names[0]))
+                    foreach (StyleItem b in items.Where(i => i.Name == names[1] && i.CollectionKey == a.CollectionKey))
+                    {
+                        List<string> ta = StyleLook.Tokens(tr, tr.GetObject(a.Id, OpenMode.ForRead));
+                        List<string> tb = StyleLook.Tokens(tr, tr.GetObject(b.Id, OpenMode.ForRead));
+                        if (ta == null || tb == null) { Say($"STYLE-NAMES-DIFF {a.FullCategory}: not readable"); continue; }
+                        List<string> diffs = Enumerable.Range(0, Math.Min(ta.Count, tb.Count)).Where(i => ta[i] != tb[i])
+                            .Select(i => $"{i}: {ta[i]} / {tb[i]} (before: {string.Join(" ", ta.Skip(Math.Max(0, i - 4)).Take(Math.Min(4, i)))})").ToList();
+                        Say($"STYLE-NAMES-DIFF {a.FullCategory} | {a.Name} vs {b.Name} | {ta.Count}/{tb.Count} values | {diffs.Count} differ: " + string.Join(" || ", diffs.Take(15)));
+                    }
+                tr.Commit();
+            }
         }
 
         [CommandMethod("C3DPROSTYLENAMESVERIFY")]

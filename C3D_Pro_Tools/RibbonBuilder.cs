@@ -108,6 +108,7 @@ namespace C3DProTools
             RibbonPanelSource standards = new RibbonPanelSource { Title = "Standards" };
             customTab.Panels.Add(new RibbonPanel { Source = standards });
             standards.Items.Add(Large("Style\nManager", "StyleManager ", "Find unused, duplicate and non-standard styles; merge, replace, purge."));
+            standards.Items.Add(Large("Style\nNames", "StyleNames ", "Find the prefixes in every style name (JCB_, FCC_...), give them your prefix, and keep one style per name: the more used one."));
             standards.Items.Add(Large("Label Style\nValues", "STYLEMGR ", "Batch-set label style values (text heights, arrowheads, ...) for styles by category or from labels you pick."));
             standards.Items.Add(Large("Network\nLayers", "NetworkLayers ", "Pipes and structures on the layer of their type (from their description: what Navisworks shows), labels on their labelling layer; tile label layers left alone. Check, untick, Fix: one UNDO."));
             standards.Items.Add(Large("Layer\nManager", "LayerManager ", "Every layer: objects in model, on sheets and inside blocks, used or unused, state and properties, KSIA name and issues. Delete unused, merge, rename, set colour / linetype / line weight / state on many at once, select the objects."));
