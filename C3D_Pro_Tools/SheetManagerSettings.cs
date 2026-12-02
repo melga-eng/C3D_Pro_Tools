@@ -51,6 +51,11 @@ namespace C3DProTools
         public string KeyPlanPattern { get; set; } = @"^(?<tile>\d+)-(?<part>[A-Z])$";
         /// <summary>The parts of a tile, rows from the top separated by "/": A and B on top, C and D below.</summary>
         public string PartGrid { get; set; } = "AB/CD";
+        /// <summary>
+        /// The project's tiles drawing: 4-corner tile outlines and "tile-part" labels in model space (your file, 2026-12-02). A
+        /// plan sheet's part is the one its viewport covers most; empty turns that check off.
+        /// </summary>
+        public string TilesDrawing { get; set; } = @"D:\Pinnacle Working Files\_General Files\AF00020136002C-C00110-FCC-000001-Tiles No.dwg";
         /// <summary>The running number in a layout name (renumbering and next free numbers).</summary>
         public string NumberPattern { get; set; } = @"(\d+)(?!.*\d)";
 

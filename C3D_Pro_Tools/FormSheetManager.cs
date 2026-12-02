@@ -1257,6 +1257,7 @@ namespace C3DProTools
             ("Sheet texts and tiles", nameof(SheetProfile.PartTextPattern), "Part letter pattern", "The letter shown on its own (title circle)."),
             ("Sheet texts and tiles", nameof(SheetProfile.KeyPlanPattern), "Key plan labels", "Groups \"tile\" and \"part\"; the hatch over a label marks the sheet."),
             ("Sheet texts and tiles", nameof(SheetProfile.PartGrid), "Parts of a tile", "Rows from the top, separated by \"/\": AB/CD = A, B on top, C, D below."),
+            ("Sheet texts and tiles", nameof(SheetProfile.TilesDrawing), "Tiles drawing", "The project's tiles (outlines and \"183-A\" labels): a sheet's part is the one its viewport covers most, and match lines follow the parts beside it. Empty: off."),
             ("Sheet texts and tiles", nameof(SheetProfile.ScaleTextPattern), "Scale note pattern", "Its 1:N is rewritten from the viewport."),
             ("Sheet texts and tiles", nameof(SheetProfile.NumberPattern), "Running number", "The number renumbering changes (the last digits by default)."),
         };

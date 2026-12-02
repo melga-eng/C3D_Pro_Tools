@@ -67,6 +67,9 @@ Tests always run on copies.
    tested operations; re-checked 2026-12-02 on the current MV 460203 copy (`psets-mv.scr`: 132 parts filled, IDs written, Check 0).
    IFC export skipped (your call 2026-12-02: the background Civil 3D has no IFC export). Needs your try of the window.
 
+Sheet Manager (your reports 2026-12-02): key map hatch over only part of the tile fixed (merged); sheet part from what its viewport
+covers most and match lines from the parts beside it (`feature/sheet-part-from-view`, drawing test passes on the AGL 048499 copy).
+
 NWC Organizer: in use, you report what shows up. Public release 1.1 (tasks 2 to 6) on hold until the tool's direction is
 clearer. Team (2026-12-02): Antigravity takes the end reviews and builds/tests on its own; Codex until its subscription ends
 (about 2026-12-06); Copilot CLI for small second opinions.

@@ -46,6 +46,8 @@ namespace C3DProTools
         public readonly List<ObjectId> MapHatchIds = new List<ObjectId>();
 
         public ObjectId ViewportId;
+        /// <summary>The main viewport's outline in model space (its paper rectangle carried through the view), null without one.</summary>
+        public List<Features.Sheets.Application.Pt> ViewOutline;
         public double Scale, Twist;
         public bool Locked;
         public int FrozenLayers;
@@ -150,6 +152,7 @@ namespace C3DProTools
                     if (area <= viewportArea) continue;
                     viewportArea = area;
                     s.ViewportId = id; s.Scale = vp.CustomScale; s.Twist = vp.TwistAngle; s.Locked = vp.Locked;
+                    s.ViewOutline = ModelOutline(vp);
                     try { s.FrozenLayers = vp.GetFrozenLayers()?.Count ?? 0; } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
                 }
                 else if (e is BlockReference br) blocks.Add((br, br.AttributeCollection.Count));
@@ -457,6 +460,82 @@ namespace C3DProTools
             return string.IsNullOrWhiteSpace(now) || (TemplateRx(p.SheetTitleTemplate)?.IsMatch(now.Trim()) ?? false);
         }
 
+        /// <summary>The viewport's paper rectangle in model space (as AnnotSheets carries a view: target, twist, scale).</summary>
+        private static List<Features.Sheets.Application.Pt> ModelOutline(Viewport vp)
+        {
+            try
+            {
+                Matrix3d dcsToWcs = Matrix3d.Rotation(-vp.TwistAngle, vp.ViewDirection, vp.ViewTarget)
+                                    * Matrix3d.Displacement(vp.ViewTarget.GetAsVector())
+                                    * Matrix3d.PlaneToWorld(vp.ViewDirection);
+                Matrix3d dcsToPaper = Matrix3d.Scaling(vp.CustomScale, vp.CenterPoint)
+                                      * Matrix3d.Displacement(vp.CenterPoint - new Point3d(vp.ViewCenter.X, vp.ViewCenter.Y, 0));
+                Matrix3d paperToModel = dcsToWcs * dcsToPaper.Inverse();
+                Point3d c = vp.CenterPoint;
+                double w = vp.Width / 2, h = vp.Height / 2;
+                return new[] { new Point3d(c.X - w, c.Y - h, 0), new Point3d(c.X + w, c.Y - h, 0), new Point3d(c.X + w, c.Y + h, 0), new Point3d(c.X - w, c.Y + h, 0) }
+                    .Select(p => p.TransformBy(paperToModel)).Select(p => new Features.Sheets.Application.Pt(p.X, p.Y)).ToList();
+            }
+            catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { return null; }
+        }
+
+        private static readonly Dictionary<string, (DateTime when, List<Features.Sheets.Application.TilePart> parts)> TilesCache =
+            new Dictionary<string, (DateTime, List<Features.Sheets.Application.TilePart>)>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The tile parts of the project's tiles drawing (read once per version of the file): its closed 4-corner outlines cut
+        /// into quarters, each named by the "tile-part" label in it. Null when the file is not set or cannot be read.
+        /// </summary>
+        public static List<Features.Sheets.Application.TilePart> TileParts(string path, out string problem)
+        {
+            problem = null;
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            if (!System.IO.File.Exists(path)) { problem = $"The tiles drawing {path} was not found; sheet parts are not checked against their viewports."; return null; }
+            DateTime when = System.IO.File.GetLastWriteTimeUtc(path);
+            if (TilesCache.TryGetValue(path, out var hit) && hit.when == when) return hit.parts;
+            var outlines = new List<IReadOnlyList<Features.Sheets.Application.Pt>>();
+            var labels = new List<(string, Features.Sheets.Application.Pt)>();
+            try
+            {
+                using (Database tiles = new Database(false, true))
+                {
+                    tiles.ReadDwgFile(path, System.IO.FileShare.ReadWrite, true, "");
+                    tiles.CloseInput(true);
+                    using (Transaction tr = tiles.TransactionManager.StartTransaction())
+                    {
+                        var model = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(tiles), OpenMode.ForRead);
+                        foreach (ObjectId id in model)
+                        {
+                            Entity e = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                            if (e is Polyline pl)
+                            {
+                                int n = pl.NumberOfVertices;
+                                if (n == 5 && pl.GetPoint2dAt(0).GetDistanceTo(pl.GetPoint2dAt(4)) < 1e-6) n = 4;
+                                if (n != 4) continue;
+                                outlines.Add(Enumerable.Range(0, 4).Select(i => pl.GetPoint2dAt(i)).Select(q => new Features.Sheets.Application.Pt(q.X, q.Y)).ToList());
+                            }
+                            else if (e is DBText || e is MText)
+                            {
+                                Extents3d x;
+                                try { x = e.GeometricExtents; } catch (Exception) { continue; }
+                                labels.Add((PlainText(e).Trim(), new Features.Sheets.Application.Pt((x.MinPoint.X + x.MaxPoint.X) / 2, (x.MinPoint.Y + x.MaxPoint.Y) / 2)));
+                            }
+                        }
+                        tr.Commit();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                C3DProLogger.Warn("Sheet Manager: the tiles drawing could not be read", ex);
+                problem = $"The tiles drawing {path} could not be read ({ex.Message}); sheet parts are not checked against their viewports.";
+                return null;
+            }
+            var parts = Features.Sheets.Application.TileCoverage.Parts(outlines, labels);
+            TilesCache[path] = (when, parts);
+            return parts;
+        }
+
         /// <summary>The key plan shows the sheet's tile: quadrant labels and tile number rewritten, the hatch moved onto its part.</summary>
         public static bool UpdateKeyPlan(Transaction tr, SheetRecord s, SheetProfile p, List<string> log)
         {
@@ -686,22 +765,81 @@ namespace C3DProTools
             int changed = 0;
             foreach (SheetRecord s in which)
             {
-                (int r, int c) = PartCell(s.Part, p);
-                if (r < 0 || s.Tile.Length == 0) continue;
-                Dictionary<string, string> values = new Dictionary<string, string>();
-                foreach ((string tag, int dr, int dc) in new[] { (p.MatchRightTag, 0, 1), (p.MatchLeftTag, 0, -1), (p.MatchUpTag, -1, 0), (p.MatchDownTag, 1, 0) })
-                {
-                    if (string.IsNullOrEmpty(tag) || !s.HasAttr(tag)) continue;
-                    string part = PartAt(r + dr, c + dc, p);
-                    SheetRecord n = part == null ? null : sheets.FirstOrDefault(x => x != s && x.Tile == s.Tile && x.Part.Equals(part, StringComparison.OrdinalIgnoreCase));
-                    if (n == null) continue;
-                    string v = Fill(p.MatchTemplate, s.Tile, part, n.Layout);
-                    if (s.Attr(tag) != v) values[tag] = v;
-                }
+                Dictionary<string, string> values = MatchLinesDue(sheets, s, p).ToDictionary(x => x.tag, x => x.value);
                 if (values.Count > 0) { SetAttributes(tr, s, values); changed++; }
             }
             return changed;
         }
+
+        /// <summary>
+        /// The match line references of a plan sheet that differ from its neighbours in the part grid (right, left, up, down in
+        /// the same tile): tag, value it should have, the neighbour's tile-part. Sides with no neighbour sheet are not listed.
+        /// </summary>
+        public static List<(string tag, string value, string neighbour)> MatchLinesDue(List<SheetRecord> sheets, SheetRecord s, SheetProfile p)
+        {
+            var due = new List<(string, string, string)>();
+            // From the tiles drawing when it is there: the neighbours are the sheets whose part shares an edge with this one
+            // (in its tile or the next), on the side where they lie on this sheet's paper (your report 2026-12-02).
+            Dictionary<string, List<SheetRecord>> sides = NeighbourSides(sheets, s, p);
+            if (sides != null)
+            {
+                Regex refRx = TemplateRx(p.MatchTemplate);
+                foreach ((string tag, string side) in new[] { (p.MatchRightTag, "R"), (p.MatchLeftTag, "L"), (p.MatchUpTag, "U"), (p.MatchDownTag, "D") })
+                {
+                    if (string.IsNullOrEmpty(tag) || !s.HasAttr(tag)) continue;
+                    if (sides.TryGetValue(side, out var here))
+                    {
+                        if (here.Count != 1) continue;   // two sheets of one neighbour part: left to you
+                        SheetRecord n = here[0];
+                        string v = Fill(p.MatchTemplate, n.Tile, n.Part, n.Layout);
+                        if (s.Attr(tag) != v) due.Add((tag, v, n.TilePart));
+                    }
+                    // Nothing on this side, but it names a sheet of this drawing that lies on another side: cleared.
+                    else if (refRx?.Match(s.Attr(tag)) is Match m && m.Success
+                             && sides.Values.SelectMany(x => x).FirstOrDefault(x => x.Layout.Equals(m.Groups["number"].Value.Trim(), StringComparison.OrdinalIgnoreCase)) is SheetRecord elsewhere)
+                        due.Add((tag, "", $"nothing (that sheet, {elsewhere.TilePart}, is on another side)"));
+                }
+                return due;
+            }
+            (int r, int c) = PartCell(s.Part, p);
+            if (r < 0 || s.Tile.Length == 0) return due;
+            foreach ((string tag, int dr, int dc) in new[] { (p.MatchRightTag, 0, 1), (p.MatchLeftTag, 0, -1), (p.MatchUpTag, -1, 0), (p.MatchDownTag, 1, 0) })
+            {
+                if (string.IsNullOrEmpty(tag) || !s.HasAttr(tag)) continue;
+                string part = PartAt(r + dr, c + dc, p);
+                SheetRecord n = part == null ? null : sheets.FirstOrDefault(x => x != s && x.IsPart && x.Tile == s.Tile && x.Part.Equals(part, StringComparison.OrdinalIgnoreCase));
+                if (n == null) continue;
+                string v = Fill(p.MatchTemplate, s.Tile, part, n.Layout);
+                if (s.Attr(tag) != v) due.Add((tag, v, n.TilePart));
+            }
+            return due;
+        }
+
+        /// <summary>
+        /// The plan sheets beside this one, by the side they lie on as seen on its paper ("R", "L", "U", "D"): their parts share
+        /// an edge with its part in the tiles drawing. Null when the tiles drawing or the sheet's part in it is not there.
+        /// </summary>
+        public static Dictionary<string, List<SheetRecord>> NeighbourSides(List<SheetRecord> sheets, SheetRecord s, SheetProfile p)
+        {
+            List<Features.Sheets.Application.TilePart> tileParts = TileParts(p.TilesDrawing, out _);
+            Features.Sheets.Application.TilePart mine = PartOf(s, tileParts);
+            if (mine == null) return null;
+            var sides = new Dictionary<string, List<SheetRecord>>();
+            foreach (SheetRecord n in sheets.Where(x => x != s && x.IsPart))
+            {
+                Features.Sheets.Application.TilePart theirs = PartOf(n, tileParts);
+                if (!Features.Sheets.Application.TileCoverage.Neighbours(mine, theirs)) continue;
+                string side = Features.Sheets.Application.TileCoverage.Side(mine, theirs, s.Twist);
+                if (!sides.TryGetValue(side, out var list)) sides[side] = list = new List<SheetRecord>();
+                list.Add(n);
+            }
+            return sides;
+        }
+
+        /// <summary>The sheet's part in the tiles drawing (by its tile-part name), or null.</summary>
+        private static Features.Sheets.Application.TilePart PartOf(SheetRecord s, List<Features.Sheets.Application.TilePart> parts) =>
+            parts == null || s.TilePart.Length == 0 ? null
+            : parts.Where(x => x.Name.Equals(s.TilePart, StringComparison.OrdinalIgnoreCase)).OrderByDescending(x => Math.Abs(Features.Sheets.Application.TileCoverage.Area(x.Outline))).FirstOrDefault();
 
         // =====================================================================================
         // Creating, copying, deleting, ordering
@@ -1049,11 +1187,24 @@ namespace C3DProTools
             Features.Sheets.Application.HatchLook standard = Features.Sheets.Application.KeyMapGeometry.Standard(looks.Select(l => l.look));
             // The standard captured as values now: a fix that replaces a hatch never leaves a later fix without it (review finding).
             HatchStyle standardLook = standard == null ? null : HatchStyle.From((Hatch)tr.GetObject(looks.First(l => l.look.Equals(standard)).id, OpenMode.ForRead));
+            // The part each plan sheet shows: the one its viewport covers most (your rule 2026-12-02).
+            List<Features.Sheets.Application.TilePart> tileParts = TileParts(p.TilesDrawing, out string tilesProblem);
+            if (tilesProblem != null) issues.Add(new SheetIssue { Layout = "", IsNote = true, Text = "Note: " + tilesProblem });
+            var viewParts = new Dictionary<SheetRecord, Features.Sheets.Application.Coverage>();
+            if (tileParts != null && tileParts.Count > 0)
+                foreach (SheetRecord x in sheets.Where(x => x.IsPart && x.ViewOutline != null))
+                    if (Features.Sheets.Application.TileCoverage.Best(x.ViewOutline, tileParts) is Features.Sheets.Application.Coverage cv && !cv.Best.Name.Equals(x.TilePart, StringComparison.OrdinalIgnoreCase))
+                        viewParts[x] = cv;
+            // Tiles whose sheets change part: their match lines are refilled by that fix, so none are reported from the old parts.
+            var changing = new HashSet<string>(viewParts.SelectMany(kv => new[] { kv.Key.Tile, kv.Value.Best.Tile }));
             foreach (SheetRecord s in sheets)
             {
                 if (s.TitleBlockId.IsNull) { Add(s, $"No title block ({(string.IsNullOrWhiteSpace(p.TitleBlock) ? "no block with attributes" : "\"" + p.TitleBlock + "\" not found")})."); continue; }
+                // A sheet whose part changes to what its viewport shows: its key map, key plan, title and part letter follow
+                // from that one fix, so none is reported from the part it has now.
+                bool moving = viewParts.ContainsKey(s);
                 // The overall key map marks the sheet's whole tile (plan parts and profile sheets alike).
-                if (s.MapTiles.Count > 0 && s.Tile.Length > 0)
+                if (!moving && s.MapTiles.Count > 0 && s.Tile.Length > 0)
                 {
                     if (!s.MapTiles.ContainsKey(s.Tile)) Add(s, $"Tile {s.Tile} is not on the key map.");
                     else if (!KeyMapRight(tr, s))
@@ -1064,7 +1215,7 @@ namespace C3DProTools
                         Add(s, $"The key map {why}; the sheet is tile {s.Tile}.", $"Hatch the whole tile {s.Tile}", t => UpdateKeyMap(t, s, standardLook, null));
                     }
                 }
-                if (standard != null)
+                if (standard != null && !moving)
                     foreach ((ObjectId id, Features.Sheets.Application.HatchLook look) in looks.Where(l => (l.id == s.KeyHatchId || s.MapHatchIds.Contains(l.id)) && !l.look.Equals(standard)))
                     {
                         ObjectId one = id;
@@ -1075,7 +1226,7 @@ namespace C3DProTools
                         t => SetAttributes(t, s, new Dictionary<string, string> { [numberTag] = s.Layout }));
                 foreach (string tag in p.RequiredTags.Where(t => s.HasAttr(t) && string.IsNullOrWhiteSpace(s.Attr(t))))
                     Add(s, $"{tag} is empty.");
-                if (s.IsPart)
+                if (s.IsPart && !moving)
                 {
                     if (TitleFollowsTemplate(s, p) && s.Attr(p.SheetTitleTag) != Fill(p.SheetTitleTemplate, s.Tile, s.Part))
                         Add(s, $"{p.SheetTitleTag} \"{s.Attr(p.SheetTitleTag)}\" does not match {s.TilePart}.", "Rewrite it",
@@ -1091,6 +1242,28 @@ namespace C3DProTools
                 // plan-part rewrite moves part hatches a profile sheet does not have).
                 else if (s.TileSource == "sheet title (tile only)" && s.KeyTexts.Count > 0 && s.KeyTexts[0].tile != s.Tile)
                     Add(s, $"The key plan shows tile {s.KeyTexts[0].tile}; the sheet title says {s.Tile}.");
+                if (viewParts.TryGetValue(s, out Features.Sheets.Application.Coverage cov))
+                {
+                    string shows = $"The viewport shows mostly {cov.Best.Name} ({cov.Share:P0} of it" + (cov.Second != null ? $"; {cov.Second.Name} {cov.SecondShare:P0})" : ")") + $"; the sheet says {(s.TilePart.Length > 0 ? s.TilePart : "no part")}.";
+                    if (cov.Second != null && cov.Share - cov.SecondShare < 0.05) Add(s, shows + " Too close to call: set the part by hand.");
+                    else
+                    {
+                        string tile = cov.Best.Tile, part = cov.Best.Part, old = s.Tile;
+                        // Everything follows: sheet text, part letter, title, key plan and key map, then the match lines of both tiles.
+                        Add(s, shows, $"Make it {cov.Best.Name}", t =>
+                        {
+                            SetTilePart(t, s, tile, part, p, null);
+                            FillMatchLines(t, sheets, sheets.Where(x => x.IsPart && (x.Tile == tile || x.Tile == old)), p);
+                        });
+                    }
+                }
+                if (s.IsPart && !changing.Contains(s.Tile))
+                    foreach ((string tag, string value, string neighbour) in MatchLinesDue(sheets, s, p))
+                    {
+                        string tg = tag, v = value;
+                        Add(s, $"{tag} \"{s.Attr(tag)}\" should point to {neighbour}: \"{value}\".", "Rewrite it",
+                            t => SetAttributes(t, s, new Dictionary<string, string> { [tg] = v }));
+                    }
                 if (s.IsPart && sheets.Count(x => x.IsPart && x.Tile == s.Tile && x.Part.Equals(s.Part, StringComparison.OrdinalIgnoreCase)) > 1)
                     Add(s, $"Another sheet is also {s.TilePart}.");
                 if (s.ViewportId.IsNull) Add(s, "No model viewport.");
