@@ -48,7 +48,7 @@ Read first: [docs/PRODUCT_MAP.md](docs/PRODUCT_MAP.md) (every tool, its state, i
 Claude can start the others without their windows, always from their own folder:
 
 - Antigravity: `C:\Users\melga\.gemini\bin\agy.exe --print "<task>" --print-timeout 570s` (not the older `agy` on PATH).
-  Add `--mode plan` for a read-only review. Its sandbox blocks the .NET SDK, so `.agents/hooks.json` (the user's decision,
+  For a review, run it in default mode on a detached checkout and say "do not edit": `--mode plan` cannot run `git diff`. Its sandbox blocks the .NET SDK, so `.agents/hooks.json` (the user's decision,
   2026-12-02) approves exactly `.\build.ps1`, `.\tools\drawing-test.ps1`, `dotnet build|test|restore` and `graphify update .`
   outside it, never chained with `;`, `&`, `|` or redirects. Tell it to run those commands alone, as written.
 - Codex: `codex exec --sandbox read-only -o <answer.txt> "<task>"`.

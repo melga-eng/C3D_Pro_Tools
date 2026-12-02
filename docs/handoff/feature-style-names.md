@@ -1,0 +1,6 @@
+- Branch `feature/style-names`: Style Names tool (window `StyleNames` on the Standards ribbon; `C3DPROSTYLENAMES` / `C3DPROSTYLENAMESBATCH` from a settings JSON).
+- Changed: `StyleNameRules.cs` (prefixes, names, clash groups, keeper by use), `StyleLook.cs` (look compare without name, dates, serial), `StyleNames.cs` (plan, apply = merges then renames, batch copies), `FormStyleNames.cs`; reuses StyleOperations.Merge / ApplyRenames.
+- Checked: `tests/drawing/style-names.scr` and `style-names-batch.scr` (Antigravity) pass on Test.dwg copies; `style-names-report-only.scr` / `style-names-diff.scr` on a copy of FCC model 048499 (report only); 45 rule tests (Antigravity), 1500 unit tests.
+- Review: Antigravity end review, 4 findings fixed (half-applied batch copy, parent label styles with children, kept name taken from the kept style, dimension style families $0... in look, rename and merge).
+- Not checked: the window (needs a live try: it is a screen); UNDO of the one-drawing apply (accoreconsole cannot UNDO); a real multi-drawing batch beyond the two seeded copies.
+- Not done: Layer Manager's older Names step (blocks, KSIA_ only) still separate; could use these rules later.

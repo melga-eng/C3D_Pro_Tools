@@ -57,7 +57,9 @@ Tests always run on copies.
 
 ## Now (your order, 2026-12-02)
 
-1. **Batch Style Manager** across drawings (`C3DPROSTYLEBATCH` exists; needs work). Batch Drawing Standards not needed.
+1. **Style Names** (your request 2026-12-02, styles only; batch Drawing Standards not needed): prefixes found and ticked by you,
+   your prefix, one style per name (the more used one kept), merge or suffix when looks differ, one drawing or many (copies).
+   **Built** on `feature/style-names`: drawing tests pass (single and batch); needs the end review and your try.
 2. **Split pipe**: fix the failures and make it a command (pick the pipe, pick the split points).
 3. **Property Sets**: a window instead of typed options, and the IFC export checked.
 
