@@ -533,5 +533,58 @@ namespace C3DProTools.Tests
             Assert.True(StyleNameRules.SetAct(memberDecision, StyleNameAct.Suffix, rule, styles, plan));
             Assert.Equal("KSIA_Pipe_1_3", memberDecision.NewName);
         }
-    }
+    
+        // ── Review findings (Antigravity end review, 2026-12-02) ─────────────────────
+
+        private static readonly StyleNameRule Ksia = new StyleNameRule { Remove = new List<string> { "JCB_" }, NewPrefix = "KSIA_" };
+
+        [Fact]
+        public void KeptStyleKeepsItsOwnSpellingOnATie()
+        {
+            // JCB_pipe first in the list, KSIA_Pipe kept (already named so): KSIA_Pipe is not re-cased to KSIA_pipe.
+            var styles = new List<StyleNameEntry> { Entry("JCB_pipe", uses: 1, look: "a"), Entry("KSIA_Pipe", uses: 1, look: "a") };
+            var plan = StyleNameRules.Plan(styles, Ksia);
+            Assert.DoesNotContain(plan, d => d.Item.Name == "KSIA_Pipe");
+            var merge = Assert.Single(plan, d => d.Act == StyleNameAct.Merge);
+            Assert.Equal("KSIA_Pipe", merge.NewName);
+        }
+
+        [Fact]
+        public void ProtectedKeeperIsNeverRenamed()
+        {
+            var rule = new StyleNameRule { Remove = new List<string> { "JCB_" }, NewPrefix = "" };
+            var styles = new List<StyleNameEntry> { Entry("JCB_standard", uses: 5, look: "a"), Entry("Standard", isProtected: true, look: "a") };
+            var plan = StyleNameRules.Plan(styles, rule);
+            Assert.DoesNotContain(plan, d => d.Item.Name == "Standard");
+            Assert.Equal("Standard", Assert.Single(plan).NewName);
+        }
+
+        [Fact]
+        public void ParentWithUsedChildStylesIsNotMerged()
+        {
+            var parentJcb = Entry("JCB_Label", collection: "Labels", look: "a", id: "P1");
+            var parentKsia = Entry("KSIA_Label", collection: "Labels", uses: 3, look: "a", id: "P2");
+            var usedChild = Entry("Child", collection: "Labels/JCB_LABEL", child: true, uses: 2, id: "C1");
+            usedChild.Parent = "P1";
+            var plan = StyleNameRules.Plan(new List<StyleNameEntry> { parentJcb, parentKsia, usedChild }, Ksia);
+            var d = Assert.Single(plan, x => x.Item == parentJcb);
+            Assert.Equal(StyleNameAct.Suffix, d.Act);
+            Assert.NotNull(d.NoMerge);
+            Assert.False(StyleNameRules.SetAct(d, StyleNameAct.Merge, Ksia, new List<StyleNameEntry> { parentJcb, parentKsia, usedChild }, plan));
+        }
+
+        [Fact]
+        public void ChildrenOfAMergedParentGoWithIt()
+        {
+            var parentJcb = Entry("JCB_Label", collection: "Labels", look: "a", id: "P1");
+            var parentKsia = Entry("KSIA_Label", collection: "Labels", uses: 3, look: "a", id: "P2");
+            var child = Entry("JCB_Child", collection: "Labels/JCB_LABEL", child: true, id: "C1");
+            child.Parent = "P1";
+            var styles = new List<StyleNameEntry> { parentJcb, parentKsia, child };
+            var plan = StyleNameRules.Plan(styles, Ksia);
+            Assert.Equal(StyleNameAct.Merge, Assert.Single(plan, x => x.Item == parentJcb).Act);
+            Assert.DoesNotContain(plan, x => x.Item == child);
+            Assert.Same(child, Assert.Single(StyleNameRules.GoneWithParent(styles, plan)));
+        }
+}
 }

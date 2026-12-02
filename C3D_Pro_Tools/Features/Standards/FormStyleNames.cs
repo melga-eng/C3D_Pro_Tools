@@ -428,7 +428,7 @@ namespace C3DProTools.Features.Standards
                 {
                     DataGridViewComboBoxCell cell = (DataGridViewComboBoxCell)row.Cells["Change"];
                     cell.Items.Add("Keep with suffix");
-                    if (StyleNameRules.WhyNoMerge(d.Item, d.Into) == null) cell.Items.Add("Merge");
+                    if (d.NoMerge == null && StyleNameRules.WhyNoMerge(d.Item, d.Into) == null) cell.Items.Add("Merge");
                 }
                 else row.Cells["Change"] = new DataGridViewTextBoxCell();
                 FillRow(row, d);

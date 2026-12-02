@@ -49,6 +49,8 @@ namespace C3DProTools.Features.Standards
                     try { string v = get(); if (!string.IsNullOrEmpty(v)) skip.Add(v); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
             }
             else if (obj is SymbolTableRecord record && !string.IsNullOrEmpty(record.Name)) skip.Add(record.Name);
+            // Multileader, table and multiline styles live in dictionaries: their name is a property of their own.
+            else if (obj.GetType().GetProperty("Name")?.GetValue(obj) is string own && own.Length > 0) skip.Add(own);
 
             List<ObjectId> owned;
             using (LookFiler filer = new LookFiler(tokens, skip, obj.ObjectId, obj.OwnerId, obj is StyleBase))
@@ -63,6 +65,19 @@ namespace C3DProTools.Features.Standards
                     try { foreach (ObjectId id in label.GetComponents(kind)) if (!owned.Contains(id)) owned.Add(id); }
                     catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
                 }
+            // A dimension style's family members ("NAME$0", "$2"...) are records of their own named after it: part of its look.
+            if (depth == 0 && obj is DimStyleTableRecord dim)
+            {
+                DimStyleTable table = (DimStyleTable)tr.GetObject(dim.OwnerId, OpenMode.ForRead);
+                foreach (ObjectId id in table)
+                {
+                    DimStyleTableRecord member = (DimStyleTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                    if (!member.Name.StartsWith(dim.Name + "$", StringComparison.OrdinalIgnoreCase)) continue;
+                    tokens.Add("{family " + member.Name.Substring(dim.Name.Length));
+                    if (!Add(tr, member, tokens, seen, depth + 1)) return false;
+                    tokens.Add("}");
+                }
+            }
             foreach (ObjectId id in owned)
             {
                 if (id.IsNull || id.IsErased || seen.Contains(id)) continue;

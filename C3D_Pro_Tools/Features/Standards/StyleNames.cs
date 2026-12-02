@@ -110,6 +110,7 @@ namespace C3DProTools.Features.Standards
                     Name = i.Name,
                     Uses = i.Uses,
                     Child = i.IsChild,
+                    Parent = i.IsChild ? i.ParentId.Handle.ToString() : "",
                     // A name with "|" belongs to an attached xref: it comes from that drawing and cannot be renamed here.
                     Protected = i.Protected || i.Name.IndexOf('|') >= 0
                 };
@@ -122,6 +123,7 @@ namespace C3DProTools.Features.Standards
         /// <summary>The plan for a drawing whose session is loaded (styles and references scanned). Looks are compared for clash groups only.</summary>
         public static StyleNamesPlan Plan(StyleSession session, StyleNameRule rule)
         {
+            CheckRule(rule);
             StyleNamesPlan plan = new StyleNamesPlan { Session = session, Rule = rule };
             plan.Entries = Entries(session, plan.Items);
             List<StyleNameDecision> first = StyleNameRules.Plan(plan.Entries, rule);
@@ -147,6 +149,20 @@ namespace C3DProTools.Features.Standards
             return plan;
         }
 
+        /// <summary>
+        /// Refuses a new prefix or suffix that no style name can hold (AutoCAD's name rules), before anything changes: a failed
+        /// rename after the merges would leave the change half done (review finding 1).
+        /// </summary>
+        public static void CheckRule(StyleNameRule rule)
+        {
+            foreach (var (what, text) in new[] { ("prefix", rule.NewPrefix), ("suffix", rule.WhenDifferent == DifferentLook.KeepWithSuffix ? rule.Suffix : "") })
+            {
+                if (string.IsNullOrEmpty(text)) continue;
+                try { SymbolUtilityServices.ValidateSymbolName("A" + text + "A", false); }
+                catch (Exception) { throw new ArgumentException($"The {what} '{text}' has characters a style name cannot hold."); }
+            }
+        }
+
         /// <summary>Changes the drawing as the plan says. The caller locks the document (current drawing) or owns the database (batch).</summary>
         public static OpResult Apply(StyleNamesPlan plan, Action<string> status = null)
         {
@@ -154,6 +170,9 @@ namespace C3DProTools.Features.Standards
             StyleSession session = plan.Session;
             OpResult result = new OpResult("Style names");
             List<StyleNameDecision> merges = plan.Decisions.Where(d => d.Act == StyleNameAct.Merge).ToList();
+            HashSet<StyleNameEntry> withParent = new HashSet<StyleNameEntry>(StyleNameRules.GoneWithParent(plan.Entries, plan.Decisions));
+            List<(string from, string to)> dimFamilies = new List<(string, string)>();
+            List<string> mergedDims = merges.Where(d => d.Item.Kind == nameof(DimStyleTableRecord)).Select(d => d.Item.Name).ToList();
             HashSet<ObjectId> notMerged = new HashSet<ObjectId>();
             if (merges.Count > 0)
             {
@@ -162,18 +181,31 @@ namespace C3DProTools.Features.Standards
                     .Select(d => new KeyValuePair<StyleItem, StyleItem>(plan.Items[d.Item], plan.Items[d.Into])).ToList();
                 OpResult merged = StyleOperations.Merge(session, pairs);
                 session.Reload();
+                bool dimRemoved = false;
                 foreach (StyleNameDecision d in merges)
                 {
                     StyleItem still = session.Find(plan.Items[d.Item].Id);
+                    // AutoCAD keeps a dimension style while its family members ("NAME$0"...) exist: those go first, then the style.
+                    if (still != null && d.Item.Kind == nameof(DimStyleTableRecord) && still.EntityUsers.Count == 0
+                        && RemoveDimStyle(session.Db, still.Id, d.Item.Name, result))
+                    {
+                        still = null;
+                        dimRemoved = true;
+                    }
                     if (still == null) { result.Changed++; result.Log.Add($"Merged: {d.Item.Category} | {d.Item.Name} -> {d.Into.Name} ({d.Why})"); }
                     else
                     {
+                        // Its objects moved; it stays because something the tool cannot change still names it (a Civil 3D setting).
                         notMerged.Add(still.Id);
-                        result.Failed++;
-                        result.Log.Add($"Not merged: {d.Item.Category} | {d.Item.Name} is still used ({StyleOperations.Describe(still)}); it keeps its name");
+                        result.Skipped++;
+                        result.Log.Add($"Not removed: {d.Item.Category} | {d.Item.Name}: its objects moved to {d.Into.Name}, but it is still named by " +
+                                       $"{StyleOperations.Describe(still)}; it keeps its name");
                     }
                 }
+                if (dimRemoved) session.Reload();
                 if (merged.Failed > 0) result.Log.AddRange(merged.Log.Where(l => l.Contains("rolled back")));
+                foreach (StyleNameEntry c in withParent)
+                    if (session.Find(plan.Items[c].Id) == null) result.Log.Add($"Removed with its parent: {c.Category} | {c.Name}");
             }
 
             // Renames and suffixes, against the styles as they are now. A group whose merge did not happen keeps its other
@@ -182,8 +214,15 @@ namespace C3DProTools.Features.Standards
             foreach (StyleNameDecision d in plan.Decisions.Where(d => d.Act != StyleNameAct.Merge))
             {
                 StyleItem now = session.Find(plan.Items[d.Item].Id);
-                if (now == null) { result.Failed++; result.Log.Add($"Not renamed: {d.Item.Name} is no longer in the drawing"); continue; }
+                if (now == null)
+                {
+                    if (withParent.Contains(d.Item)) continue;
+                    result.Failed++;
+                    result.Log.Add($"Not renamed: {d.Item.Name} is no longer in the drawing");
+                    continue;
+                }
                 names.Add(new KeyValuePair<StyleItem, string>(now, d.NewName));
+                if (d.Item.Kind == nameof(DimStyleTableRecord)) dimFamilies.Add((d.Item.Name, d.NewName));
             }
             if (names.Count > 0)
             {
@@ -199,9 +238,81 @@ namespace C3DProTools.Features.Standards
                 result.Changed += renamed.Changed;
                 result.Failed += renamed.Failed;
                 if (renamed.Failed > 0) result.Log.AddRange(renamed.Log);
+                if (renamed.Failed == 0) DimFamilies(session.Db, renamed.Changed > 0 ? dimFamilies : new List<(string, string)>(), mergedDims, result);
                 session.Reload();
             }
+            else if (mergedDims.Count > 0) DimFamilies(session.Db, dimFamilies, mergedDims, result);
             return result;
+        }
+
+        /// <summary>A merged dimension style that stayed only for its family members: they and it are removed when Purge agrees.</summary>
+        private static bool RemoveDimStyle(Database db, ObjectId style, string name, OpResult result)
+        {
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                DimStyleTable table = (DimStyleTable)tr.GetObject(db.DimStyleTableId, OpenMode.ForRead);
+                ObjectIdCollection members = new ObjectIdCollection();
+                foreach (ObjectId id in table)
+                    if (((DimStyleTableRecord)tr.GetObject(id, OpenMode.ForRead)).Name.StartsWith(name + "$", StringComparison.OrdinalIgnoreCase)) members.Add(id);
+                int count = members.Count;
+                db.Purge(members);
+                if (members.Count != count) { tr.Abort(); return false; }
+                foreach (ObjectId id in members)
+                {
+                    DimStyleTableRecord r = (DimStyleTableRecord)tr.GetObject(id, OpenMode.ForWrite);
+                    result.Log.Add($"Removed with its dimension style: {r.Name}");
+                    r.Erase();
+                }
+                ObjectIdCollection parent = new ObjectIdCollection { style };
+                db.Purge(parent);
+                if (parent.Count == 0) { tr.Abort(); return false; }
+                tr.GetObject(style, OpenMode.ForWrite).Erase();
+                tr.Commit();
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// A dimension style's family members ("NAME$0" linear, "$2" angular, "$3" diameter, "$4" radius, "$6" ordinate, "$7"
+        /// leader) are separate records named after it (review finding 4): renamed with it, and removed with a merged one when
+        /// Purge says nothing uses them.
+        /// </summary>
+        private static void DimFamilies(Database db, List<(string from, string to)> renamed, List<string> merged, OpResult result)
+        {
+            if (renamed.Count == 0 && merged.Count == 0) return;
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                DimStyleTable table = (DimStyleTable)tr.GetObject(db.DimStyleTableId, OpenMode.ForRead);
+                List<(DimStyleTableRecord rec, string name)> all = new List<(DimStyleTableRecord, string)>();
+                foreach (ObjectId id in table)
+                {
+                    DimStyleTableRecord r = (DimStyleTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                    all.Add((r, r.Name));
+                }
+                foreach (var (from, to) in renamed)
+                    foreach (var (rec, name) in all.Where(a => a.name.StartsWith(from + "$", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        string member = to + name.Substring(from.Length);
+                        if (table.Has(member)) { result.Log.Add($"Dimension family member {name} not renamed: {member} exists"); continue; }
+                        rec.UpgradeOpen();
+                        rec.Name = member;
+                        result.Log.Add($"Renamed with its dimension style: {name} -> {member}");
+                    }
+                ObjectIdCollection orphans = new ObjectIdCollection();
+                foreach (string m in merged)
+                    foreach (var (rec, _) in all.Where(a => a.name.StartsWith(m + "$", StringComparison.OrdinalIgnoreCase))) orphans.Add(rec.ObjectId);
+                if (orphans.Count > 0)
+                {
+                    db.Purge(orphans);
+                    foreach (ObjectId id in orphans)
+                    {
+                        DimStyleTableRecord r = (DimStyleTableRecord)tr.GetObject(id, OpenMode.ForWrite);
+                        result.Log.Add($"Removed with its dimension style: {r.Name}");
+                        r.Erase();
+                    }
+                }
+                tr.Commit();
+            }
         }
 
         /// <summary>One line per decision for the report and the drawing test.</summary>
@@ -309,8 +420,12 @@ namespace C3DProTools.Features.Standards
                     r.Renamed -= r.Suffixed;
                     r.NotDone = done.Failed + done.Skipped;
                     r.StylesAfter = session.Items.Count;
-                    if (r.StylesBefore - r.Merged != r.StylesAfter)
-                        throw new InvalidOperationException($"Style count {r.StylesAfter} is not {r.StylesBefore} less {r.Merged} merged; copy not saved.");
+                    if (done.Failed > 0)
+                        throw new InvalidOperationException("a change failed, so the copy is not saved: " + string.Join("; ",
+                            done.Log.Where(l => l.StartsWith("Not renamed", StringComparison.Ordinal) || l.Contains("rolled back") || l.Contains("failed")).Take(3)));
+                    int withParent = done.Log.Count(l => l.StartsWith("Removed with its parent:", StringComparison.Ordinal));
+                    if (r.StylesBefore - r.Merged - withParent != r.StylesAfter)
+                        throw new InvalidOperationException($"Style count {r.StylesAfter} is not {r.StylesBefore} less {r.Merged} merged and {withParent} removed with a parent; copy not saved.");
                     before.RequirePreserved(StyleBatchIntegrity.Read(db));
 
                     Directory.CreateDirectory(Path.GetDirectoryName(target));

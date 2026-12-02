@@ -21,6 +21,8 @@ namespace C3DProTools.Features.Standards
         public int Uses;
         /// <summary>A child label style: named under its parent, cannot be merged on its own.</summary>
         public bool Child;
+        /// <summary>A child label style's parent (its <see cref="Id"/>); empty otherwise. Removing a parent removes its children.</summary>
+        public string Parent = "";
         /// <summary>Cannot be renamed or removed (AutoCAD's Standard, a style Civil 3D needs).</summary>
         public bool Protected;
         /// <summary>What the style looks like (its content without name, dates or handles); equal = same look. Null = not compared.</summary>
@@ -87,6 +89,8 @@ namespace C3DProTools.Features.Standards
         public bool Keeper;
         /// <summary>In a clash group: its look differs from the kept style, or could not be compared. The review asks about these.</summary>
         public bool LooksDifferent;
+        /// <summary>Why this style cannot be merged into the kept one (then only a suffix is possible); null when it can.</summary>
+        public string NoMerge;
         /// <summary>Why this was decided, in the user's words.</summary>
         public string Why = "";
     }
@@ -256,11 +260,13 @@ namespace C3DProTools.Features.Standards
             Dictionary<string, HashSet<string>> taken = styles.GroupBy(s => s.Collection, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => new HashSet<string>(g.Select(s => target[s]), StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
 
+            // A parent label style whose children label something is never removed: its children go with it (review finding 2).
+            HashSet<string> usedChildren = new HashSet<string>(styles.Where(c => c.Child && c.Uses > 0 && c.Parent.Length > 0).Select(c => c.Parent));
             List<StyleNameDecision> merges = new List<StyleNameDecision>(), suffixed = new List<StyleNameDecision>(), renames = new List<StyleNameDecision>();
             foreach (var group in styles.GroupBy(s => s.Collection + "\n" + target[s].ToUpperInvariant()))
             {
                 List<StyleNameEntry> members = group.ToList();
-                string name = target[members[0]];
+                string name = target[members[0]];   // the group's name in any case; the kept style's own spelling is taken below
                 if (members.Count == 1)
                 {
                     StyleNameEntry only = members[0];
@@ -279,6 +285,8 @@ namespace C3DProTools.Features.Standards
                     .ThenByDescending(m => !string.IsNullOrEmpty(rule.NewPrefix) && m.Name.StartsWith(rule.NewPrefix, StringComparison.OrdinalIgnoreCase))
                     .ThenBy(m => m.Child)
                     .First();
+                // The kept style's own spelling: a protected one keeps its name, a tie never re-cases the one already named so.
+                name = target[keeper];
                 string groupId = members[0].Category + " › " + name;
                 bool tie = members.Count(m => m.Uses == keeper.Uses) > 1;
                 string keepWhy = keeper.Protected ? "Cannot be renamed or removed: keeps the name"
@@ -292,7 +300,7 @@ namespace C3DProTools.Features.Standards
                 {
                     if (other.Protected) continue;
                     bool same = !string.IsNullOrEmpty(other.Look) && other.Look == keeper.Look;
-                    string cannot = WhyNoMerge(other, keeper);
+                    string cannot = WhyNoMerge(other, keeper) ?? (usedChildren.Contains(other.Id) ? "Its child label styles are used by labels" : null);
                     string uses = other.Uses == 0 ? "not used" : $"used {other.Uses}, the kept one {keeper.Uses}";
                     if (cannot == null && (same || rule.WhenDifferent == DifferentLook.Merge))
                     {
@@ -306,12 +314,35 @@ namespace C3DProTools.Features.Standards
                     string suffixed1 = UniqueName(name, rule.Suffix, taken[other.Collection]);
                     suffixed.Add(new StyleNameDecision
                     {
-                        Item = other, Act = StyleNameAct.Suffix, NewName = suffixed1, Into = keeper, Group = groupId, GroupName = name, LooksDifferent = !same,
+                        Item = other, Act = StyleNameAct.Suffix, NewName = suffixed1, Into = keeper, Group = groupId, GroupName = name, LooksDifferent = !same, NoMerge = cannot,
                         Why = (cannot ?? (other.Look == null || keeper.Look == null ? "Look not compared" : "Looks different")) + ", kept beside it"
                     });
                 }
             }
-            return merges.Concat(suffixed).Concat(renames).ToList();
+            // The children of a merged parent are removed with it: nothing to rename there.
+            HashSet<string> removed = new HashSet<string>(merges.Select(m => m.Item.Id));
+            bool Gone(StyleNameDecision d) => d.Item.Parent.Length > 0 && removed.Contains(d.Item.Parent);
+            return merges.Concat(suffixed.Where(d => !Gone(d))).Concat(renames.Where(d => !Gone(d))).ToList();
+        }
+
+        /// <summary>The child label styles removed with a merged parent (for the count check and the report).</summary>
+        public static List<StyleNameEntry> GoneWithParent(IEnumerable<StyleNameEntry> styles, IEnumerable<StyleNameDecision> plan)
+        {
+            HashSet<string> merged = new HashSet<string>(plan.Where(d => d.Act == StyleNameAct.Merge).Select(d => d.Item.Id));
+            List<StyleNameEntry> all = styles.ToList();
+            List<StyleNameEntry> gone = new List<StyleNameEntry>();
+            // Children of children too (a removed child's own children).
+            for (bool more = true; more;)
+            {
+                more = false;
+                foreach (StyleNameEntry c in all.Where(c => c.Parent.Length > 0 && merged.Contains(c.Parent) && !merged.Contains(c.Id)))
+                {
+                    merged.Add(c.Id);
+                    gone.Add(c);
+                    more = true;
+                }
+            }
+            return gone;
         }
 
         /// <summary>The name with the suffix, made unique in its collection ("_1", then "_1_2"...). The name is added to <paramref name="taken"/>.</summary>
@@ -340,7 +371,7 @@ namespace C3DProTools.Features.Standards
             if (d.Keeper || d.Into == null || d.Act == act || act == StyleNameAct.Rename) return false;
             if (act == StyleNameAct.Merge)
             {
-                if (WhyNoMerge(d.Item, d.Into) != null) return false;
+                if (d.NoMerge != null || WhyNoMerge(d.Item, d.Into) != null) return false;
                 d.Act = StyleNameAct.Merge;
                 d.NewName = d.GroupName;
                 return true;

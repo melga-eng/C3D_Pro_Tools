@@ -23,7 +23,7 @@ namespace C3DProTools.DrawingTests
     {
         private static readonly Dictionary<string, ObjectId> Seeded = new Dictionary<string, ObjectId>();
         private static readonly List<ObjectId> Pipes = new List<ObjectId>();
-        private static ObjectId _text;
+        private static ObjectId _text, _dim;
 
         private static void Say(string s) => AcadApp.DocumentManager.MdiActiveDocument.Editor.WriteMessage("\n" + s);
 
@@ -72,6 +72,19 @@ namespace C3DProTools.DrawingTests
                     DBText text = new DBText { TextString = "Style names test", Height = 1, TextStyleId = Seeded["JCB_NAMETXT"] };
                     _text = model.AppendEntity(text);
                     tr.AddNewlyCreatedDBObject(text, true);
+
+                    // Dimension styles that differ only in their linear family member ($0): text height 5 against 9.
+                    DimStyleTable dims = (DimStyleTable)tr.GetObject(db.DimStyleTableId, OpenMode.ForWrite);
+                    foreach (var (name, height) in new[] { ("JCB_NAMEDIM", 2.5), ("JCB_NAMEDIM$0", 5.0), ("FCC_NAMEDIM", 2.5), ("FCC_NAMEDIM$0", 9.0) })
+                    {
+                        DimStyleTableRecord d = new DimStyleTableRecord { Name = name, Dimtxt = height };
+                        Seeded[name] = dims.Add(d);
+                        tr.AddNewlyCreatedDBObject(d, true);
+                    }
+                    AlignedDimension dim = new AlignedDimension(new Autodesk.AutoCAD.Geometry.Point3d(0, 0, 0), new Autodesk.AutoCAD.Geometry.Point3d(10, 0, 0),
+                        new Autodesk.AutoCAD.Geometry.Point3d(5, 3, 0), "", Seeded["JCB_NAMEDIM"]);
+                    _dim = model.AppendEntity(dim);
+                    tr.AddNewlyCreatedDBObject(dim, true);
                     tr.Commit();
                 }
 
@@ -91,6 +104,7 @@ namespace C3DProTools.DrawingTests
                     }
                     else if (a == c) Say("STYLE-NAMES-FAIL the changed copy looks the same");
                     else if (d == null || d != e) Say("STYLE-NAMES-FAIL text style copies look different");
+                    else if (Look("JCB_NAMEDIM") == Look("FCC_NAMEDIM")) Say("STYLE-NAMES-FAIL dimension styles differing in $0 look the same");
                     else Say("STYLE-NAMES-LOOK ok (copies same, changed copy different)");
                     tr.Commit();
                 }
@@ -169,6 +183,13 @@ namespace C3DProTools.DrawingTests
                 if (!texts.Has("KSIA_NAMETXT") || texts["KSIA_NAMETXT"] != Seeded["JCB_NAMETXT"]) fail.Add("KSIA_NAMETXT is not the kept JCB_NAMETXT");
                 if (!Seeded["FCC_NAMETXT"].IsErased) fail.Add("FCC_NAMETXT still in the drawing");
                 if (((DBText)tr.GetObject(_text, OpenMode.ForRead)).TextStyleId != Seeded["JCB_NAMETXT"]) fail.Add("the text left its style");
+
+                DimStyleTable dims = (DimStyleTable)tr.GetObject(db.DimStyleTableId, OpenMode.ForRead);
+                if (!dims.Has("KSIA_NAMEDIM") || dims["KSIA_NAMEDIM"] != Seeded["JCB_NAMEDIM"]) fail.Add("KSIA_NAMEDIM is not the kept JCB_NAMEDIM");
+                if (!dims.Has("KSIA_NAMEDIM$0") || dims["KSIA_NAMEDIM$0"] != Seeded["JCB_NAMEDIM$0"]) fail.Add("the $0 member was not renamed with its style");
+                if (!Seeded["FCC_NAMEDIM"].IsErased) fail.Add("FCC_NAMEDIM still in the drawing");
+                if (!Seeded["FCC_NAMEDIM$0"].IsErased) fail.Add("FCC_NAMEDIM$0 left behind");
+                if (((Dimension)tr.GetObject(_dim, OpenMode.ForRead)).DimensionStyle != Seeded["JCB_NAMEDIM"]) fail.Add("the dimension left its style");
                 tr.Commit();
             }
             Say(fail.Count == 0 ? "STYLE-NAMES-PASS" : "STYLE-NAMES-FAIL " + string.Join("; ", fail));
