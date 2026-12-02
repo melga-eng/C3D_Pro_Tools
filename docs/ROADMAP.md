@@ -63,7 +63,9 @@ Tests always run on copies.
 2. **Split pipe**: fix the failures and make it a command (pick the pipe, pick the split points). **Built** on `feature/split-pipe`
    (2026-12-02): `C3DPROSPLIT` and a ribbon button; ducts with no family, curved pipes and the moving neighbour pipe fixed; drawing test
    passes on a TEST DRAWING copy. Needs the end review and your try.
-3. **Property Sets**: a window instead of typed options, and the IFC export checked.
+3. **Property Sets**: the window (Files / Rules / Construction IDs / Check) already runs every typed option through the same
+   tested operations; re-checked 2026-12-02 on the current MV 460203 copy (`psets-mv.scr`: 132 parts filled, IDs written, Check 0).
+   IFC export skipped (your call 2026-12-02: the background Civil 3D has no IFC export). Needs your try of the window.
 
 NWC Organizer: in use, you report what shows up. Public release 1.1 (tasks 2 to 6) on hold until the tool's direction is
 clearer. Team (2026-12-02): Antigravity takes the end reviews and builds/tests on its own; Codex until its subscription ends
