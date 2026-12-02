@@ -41,14 +41,18 @@ Read first: [docs/PRODUCT_MAP.md](docs/PRODUCT_MAP.md) (every tool, its state, i
 | Agent | Folder | Job |
 |---|---|---|
 | **Claude Code** | `C3D_Pro_Tools` | Builds features end to end (Civil 3D code, logic, wiring), writes drawing tests, promotes builds |
-| **OpenAI Codex** | `C3D_Pro_Tools-codex` | The one end review of each task. Builds separate pure-logic pieces and drawing tests the user assigns |
-| **Google Antigravity** | `C3D_Pro_Tools-antigravity` | Visual design and screens, only for commands that already pass their drawing test, never against fake data |
+| **Google Antigravity** | `C3D_Pro_Tools-antigravity` | The one end review of each task. Builds separate pure-logic pieces and drawing tests Claude or the user assigns. Visual design and screens, only for commands that already pass their drawing test, never against fake data |
+| **OpenAI Codex** | `C3D_Pro_Tools-codex` | Until its subscription ends (about 2026-12-06): a second reviewer when Antigravity is busy. Then removed |
+| **GitHub Copilot CLI** (free plan) | none, read-only | A quick second opinion on a small diff when the others are busy. Few credits a month: never for building |
 
-Claude can start the other two without their windows, always from their own folder:
+Claude can start the others without their windows, always from their own folder:
 
-- Codex: `codex exec --sandbox read-only -o <answer.txt> "<task>"` for reviews (`--sandbox workspace-write` for builds).
-- Antigravity: `C:\Users\melga\.gemini\bin\agy.exe --print "<task>" --mode plan` (read-only). It cannot ask for permission in
-  this mode, so a task that needs shell commands needs its window, or an explicit allow-rule the user approves.
+- Antigravity: `C:\Users\melga\.gemini\bin\agy.exe --print "<task>" --print-timeout 570s` (not the older `agy` on PATH).
+  Add `--mode plan` for a read-only review. Its sandbox blocks the .NET SDK, so `.agents/hooks.json` (the user's decision,
+  2026-12-02) approves exactly `.\build.ps1`, `.\tools\drawing-test.ps1`, `dotnet build|test|restore` and `graphify update .`
+  outside it, never chained with `;`, `&`, `|` or redirects. Tell it to run those commands alone, as written.
+- Codex: `codex exec --sandbox read-only -o <answer.txt> "<task>"`.
+- Copilot: `copilot -p "<task>"` from this folder.
 
 Each agent switches branches only in its own folder. Two agents never edit the same file at the same time. Merging to `main`
 is allowed after the end review is clean; never push without the user asking.

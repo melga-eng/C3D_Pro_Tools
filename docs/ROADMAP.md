@@ -55,6 +55,16 @@ The current look is generic (default blue on white, Segoe UI). The new one is de
 
 Tests always run on copies.
 
+## Now (your order, 2026-12-02)
+
+1. **Batch Style Manager** across drawings (`C3DPROSTYLEBATCH` exists; needs work). Batch Drawing Standards not needed.
+2. **Split pipe**: fix the failures and make it a command (pick the pipe, pick the split points).
+3. **Property Sets**: a window instead of typed options, and the IFC export checked.
+
+NWC Organizer: in use, you report what shows up. Public release 1.1 (tasks 2 to 6) on hold until the tool's direction is
+clearer. Team (2026-12-02): Antigravity takes the end reviews and builds/tests on its own; Codex until its subscription ends
+(about 2026-12-06); Copilot CLI for small second opinions.
+
 ## After release 4 (2026-11-17)
 
 - Straighten routes (your request 2026-11-29): command `C3DPROSTRAIGHTEN`, select the manholes; ducts between them straight in plan (Z kept), structures between moved onto the line, alignments straightened (optional). Merged 2026-11-29; drawing test passes on a Test.dwg copy; Codex review (5 findings) fixed; needs your try.
