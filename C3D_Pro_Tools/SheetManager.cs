@@ -573,9 +573,10 @@ namespace C3DProTools
         }
 
         /// <summary>
-        /// True when the hatch's drawn pattern reaches both halves of its box (above and below its diagonal). A key map hatch made
-        /// before 2026-12-02 could have the right outline but its pattern only over the triangle of three corners (your tile 145).
-        /// A hatch with no pattern lines to read (solid fill) counts as filling.
+        /// True when the hatch's drawn pattern reaches all four corners of its box (a corner box a third of its size each). A
+        /// key map hatch made before 2026-12-02 could have the right outline but its pattern only over the triangle of three
+        /// corners (your tile 145): one corner then has no line at all, whichever way the pattern runs (review findings 1, 2).
+        /// A hatch with too few pattern lines to judge (solid fill, a very coarse pattern) counts as filling.
         /// </summary>
         private static bool PatternFillsBox(Hatch h)
         {
@@ -585,20 +586,35 @@ namespace C3DProTools
             var pieces = new DBObjectCollection();
             try { h.Explode(pieces); }
             catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { return true; }
-            bool above = false, below = false, any = false;
+            double cw = w / 3, ch = ht / 3;
+            var corners = new[] { (minX, minY), (maxX - cw, minY), (maxX - cw, maxY - ch), (minX, maxY - ch) };
+            bool[] hit = new bool[4];
+            int lines = 0;
             foreach (DBObject o in pieces)
             {
                 if (o is Line l)
                 {
-                    any = true;
-                    Point3d m = l.StartPoint + (l.EndPoint - l.StartPoint) / 2;
-                    double side = (m.X - minX) * ht - (m.Y - minY) * w;
-                    if (side < -0.05 * w * ht) above = true;
-                    if (side > 0.05 * w * ht) below = true;
+                    lines++;
+                    for (int k = 0; k < 4; k++)
+                        if (!hit[k] && SegmentHitsBox(l.StartPoint, l.EndPoint, corners[k].Item1, corners[k].Item2, corners[k].Item1 + cw, corners[k].Item2 + ch)) hit[k] = true;
                 }
                 o.Dispose();
             }
-            return !any || (above && below);
+            return lines < 8 || hit.All(x => x);
+        }
+
+        /// <summary>True when the segment passes through the box (Liang-Barsky clipping, in plan).</summary>
+        internal static bool SegmentHitsBox(Point3d a, Point3d b, double x0, double y0, double x1, double y1)
+        {
+            double t0 = 0, t1 = 1, dx = b.X - a.X, dy = b.Y - a.Y;
+            foreach ((double pp, double q) in new[] { (-dx, a.X - x0), (dx, x1 - a.X), (-dy, a.Y - y0), (dy, y1 - a.Y) })
+            {
+                if (Math.Abs(pp) < 1e-12) { if (q < 0) return false; continue; }
+                double r = q / pp;
+                if (pp < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+                else { if (r < t0) return false; if (r < t1) t1 = r; }
+            }
+            return t0 <= t1;
         }
 
         /// <summary>

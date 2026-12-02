@@ -55,11 +55,37 @@ public sealed class HatchDrawingTest
                     o.Dispose();
                 }
                 if (pieces.Count == 0) continue;
-                if (above && below) full++;
-                else { partial++; doc.Editor.WriteMessage($"\nHATCH-PARTIAL {h.Handle} on {layout.LayoutName}: pattern only {(above ? "above" : "below")} the diagonal of {w:0.##} x {ht:0.##}"); }
+                // Corner boxes a third of the size each: which have pattern lines through them (bl, br, tr, tl).
+                var lines = new List<Line>();
+                var again = new DBObjectCollection();
+                h.Explode(again);
+                foreach (DBObject o in again) if (o is Line l2) lines.Add(l2);
+                double cw = w / 3, ch = ht / 3;
+                var cs = new[] { (box.MinPoint.X, box.MinPoint.Y), (box.MaxPoint.X - cw, box.MinPoint.Y), (box.MaxPoint.X - cw, box.MaxPoint.Y - ch), (box.MinPoint.X, box.MaxPoint.Y - ch) };
+                string corners = string.Concat(cs.Select(c => lines.Any(l2 => Hits(l2.StartPoint, l2.EndPoint, c.Item1, c.Item2, c.Item1 + cw, c.Item2 + ch)) ? "x" : "."));
+                doc.Editor.WriteMessage($"\nHATCH-CORNERS {h.Handle} on {layout.LayoutName}: {lines.Count} lines, corners bl-br-tr-tl {corners}, angle {h.PatternAngle * 180 / Math.PI:0} scale {h.PatternScale:0.###} {h.PatternName}");
+                int lineCount = lines.Count;
+                foreach (Line l2 in lines) l2.Dispose();
+                // Whole: pattern lines through all four corner boxes (a three-corner fill leaves one empty, either diagonal).
+                if (lineCount < 8 || corners == "xxxx") full++;
+                else { partial++; doc.Editor.WriteMessage($"\nHATCH-PARTIAL {h.Handle} on {layout.LayoutName}: corners bl-br-tr-tl {corners}"); }
             }
         }
         tr.Commit();
         doc.Editor.WriteMessage($"\nHATCH-CHECK rectangles filled whole {full}, partial {partial}");
+    }
+
+    /// <summary>True when the segment passes through the box (Liang-Barsky, in plan); the fixture's own copy.</summary>
+    private static bool Hits(Point3d a, Point3d b, double x0, double y0, double x1, double y1)
+    {
+        double t0 = 0, t1 = 1, dx = b.X - a.X, dy = b.Y - a.Y;
+        foreach ((double p, double q) in new[] { (-dx, a.X - x0), (dx, x1 - a.X), (-dy, a.Y - y0), (dy, y1 - a.Y) })
+        {
+            if (Math.Abs(p) < 1e-12) { if (q < 0) return false; continue; }
+            double r = q / p;
+            if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+            else { if (r < t0) return false; if (r < t1) t1 = r; }
+        }
+        return t0 <= t1;
     }
 }
