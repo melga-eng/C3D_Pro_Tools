@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
+using Autodesk.Civil.DatabaseServices.Styles;
+using ErrorStatus = Autodesk.AutoCAD.Runtime.ErrorStatus;
+
+namespace C3DProTools.Features.Standards
+{
+    /// <summary>
+    /// What a style looks like, for the style names tool: two styles with the same look give the same text. Everything the style
+    /// files out (DBObject.DwgOut) counts, except what is not its look: its own name and description, who made or changed it and
+    /// when, its own handle and owner, and the handles of the parts it owns (a label style's components): those parts count by
+    /// their content instead. References to other objects (a text style, a block) count by handle: the same drawing, the same object.
+    /// </summary>
+    internal static class StyleLook
+    {
+        private const int MaxDepth = 6;
+
+        /// <summary>The look as a hash, or null when the style or a part of it could not be read (then the review asks).</summary>
+        public static string Of(Transaction tr, DBObject obj)
+        {
+            List<string> tokens = Tokens(tr, obj);
+            if (tokens == null) return null;
+            using (SHA256 sha = SHA256.Create())
+                return Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", tokens)))).ToLowerInvariant();
+        }
+
+        /// <summary>The filed values the look is made of, in order (for the drawing test's diff), or null when incomplete.</summary>
+        public static List<string> Tokens(Transaction tr, DBObject obj)
+        {
+            if (obj == null) return null;
+            List<string> tokens = new List<string>();
+            return Add(tr, obj, tokens, new HashSet<ObjectId>(), 0) ? tokens : null;
+        }
+
+        private static bool Add(Transaction tr, DBObject obj, List<string> tokens, HashSet<ObjectId> seen, int depth)
+        {
+            if (!seen.Add(obj.ObjectId) || depth > MaxDepth) return depth <= MaxDepth;
+            HashSet<string> skip = new HashSet<string>(StringComparer.Ordinal);
+            if (obj is StyleBase style)
+            {
+                foreach (Func<string> get in new Func<string>[] { () => style.Name, () => style.Description, () => style.CreateBy,
+                             () => style.ModifiedBy, () => style.DateCreated, () => style.DateModified })
+                    try { string v = get(); if (!string.IsNullOrEmpty(v)) skip.Add(v); } catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
+            }
+            else if (obj is SymbolTableRecord record && !string.IsNullOrEmpty(record.Name)) skip.Add(record.Name);
+
+            List<ObjectId> owned;
+            using (LookFiler filer = new LookFiler(tokens, skip, obj.ObjectId, obj.OwnerId, obj is StyleBase))
+            {
+                try { obj.DwgOut(filer); }
+                catch (Exception ex) { C3DProLogger.Warn($"Style names: {obj.GetType().Name} {obj.Handle} could not be read for its look", ex); return false; }
+                owned = filer.Owned;
+            }
+            if (obj is LabelStyle label)
+                foreach (LabelStyleComponentType kind in Enum.GetValues(typeof(LabelStyleComponentType)))
+                {
+                    try { foreach (ObjectId id in label.GetComponents(kind)) if (!owned.Contains(id)) owned.Add(id); }
+                    catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { }
+                }
+            foreach (ObjectId id in owned)
+            {
+                if (id.IsNull || id.IsErased || seen.Contains(id)) continue;
+                // A child label style is a style of its own, compared on its own: not part of its parent's look.
+                DBObject part;
+                try { part = tr.GetObject(id, OpenMode.ForRead); }
+                catch (Exception ex) { C3DProLogger.Warn($"Style names: part {id.Handle} of {obj.Handle} could not be opened", ex); return false; }
+                if (part is LabelStyle && obj is LabelStyle) continue;
+                tokens.Add("{" + part.GetType().Name);
+                if (!Add(tr, part, tokens, seen, depth + 1)) return false;
+                tokens.Add("}");
+            }
+            return true;
+        }
+    }
+
+    /// <summary>A write-only filer that records the values of a style's look as text; see <see cref="StyleLook"/>.</summary>
+    internal sealed class LookFiler : DwgFiler
+    {
+        private readonly List<string> _tokens;
+        private readonly HashSet<string> _skip;
+        private readonly ObjectId _self, _owner;
+        private ErrorStatus _status = ErrorStatus.OK;
+        private long _position;
+        /// <summary>
+        /// A Civil 3D style files a serial number near its start (after its version): two identical copies differ only there
+        /// (checked on Test.dwg, 2026-12-02: 1 of 730 values, 0x80000D5D and 0x80000D5E). The first 32-bit value with the high
+        /// bit set in the first values filed is that number and is left out; later ones (colours) count.
+        /// </summary>
+        private bool _serialPending;
+        private const int SerialWindow = 8;
+
+        public LookFiler(List<string> tokens, HashSet<string> skip, ObjectId self, ObjectId owner, bool civilStyle)
+        {
+            _tokens = tokens; _skip = skip; _self = self; _owner = owner; _serialPending = civilStyle;
+        }
+
+        private bool IsSerial(long value)
+        {
+            if (!_serialPending) return false;
+            if (_position >= SerialWindow) { _serialPending = false; return false; }
+            if ((value & 0x80000000L) == 0 || value > uint.MaxValue || value < int.MinValue) return false;
+            _serialPending = false;
+            _position++;
+            return true;
+        }
+
+        /// <summary>The parts the object owns, compared by their content.</summary>
+        public List<ObjectId> Owned { get; } = new List<ObjectId>();
+
+        private void T(string kind, string value) { _tokens.Add(kind + ":" + value); _position++; }
+        private static string D(double v) => v.ToString("R", CultureInfo.InvariantCulture);
+        private void Id(string kind, ObjectId id)
+        {
+            if (id == _self || id == _owner) { T(kind, "self"); return; }
+            T(kind, id.IsNull ? "0" : id.Handle.ToString());
+        }
+
+        public override ErrorStatus FilerStatus { get => _status; set => _status = value; }
+        public override FilerType FilerType => FilerType.CopyFiler;
+        public override long Position => _position;
+        public override void ResetFilerStatus() => _status = ErrorStatus.OK;
+        public override void Seek(long offset, int method) { }
+
+        public override void WriteAddress(IntPtr value) { }
+        public override void WriteBinaryChunk(byte[] chunk) => T("bin", Convert.ToBase64String(chunk ?? Array.Empty<byte>()));
+        public override void WriteBoolean(bool value) => T("b", value ? "1" : "0");
+        public override void WriteByte(byte value) => T("y", value.ToString(CultureInfo.InvariantCulture));
+        public override void WriteBytes(byte[] value) => T("ys", Convert.ToBase64String(value ?? Array.Empty<byte>()));
+        public override void WriteDouble(double value) => T("d", D(value));
+        public override void WriteHandle(Handle handle) => T("h", "self");
+        public override void WriteHardOwnershipId(ObjectId value) { if (!value.IsNull) Owned.Add(value); T("ho", value.IsNull ? "0" : "part"); }
+        public override void WriteHardPointerId(ObjectId value) => Id("hp", value);
+        public override void WriteInt16(short value) => T("i", value.ToString(CultureInfo.InvariantCulture));
+        public override void WriteInt32(int value) { if (!IsSerial(value < 0 ? (uint)value : value)) T("i", value.ToString(CultureInfo.InvariantCulture)); }
+        public override void WriteInt64(long value) => T("i", value.ToString(CultureInfo.InvariantCulture));
+        public override void WritePoint2d(Point2d value) => T("p2", D(value.X) + "," + D(value.Y));
+        public override void WritePoint3d(Point3d value) => T("p3", D(value.X) + "," + D(value.Y) + "," + D(value.Z));
+        public override void WriteScale3d(Scale3d value) => T("s3", D(value.X) + "," + D(value.Y) + "," + D(value.Z));
+        public override void WriteSoftOwnershipId(ObjectId value) { if (!value.IsNull) Owned.Add(value); T("so", value.IsNull ? "0" : "part"); }
+        public override void WriteSoftPointerId(ObjectId value) => Id("sp", value);
+        public override void WriteString(string value) => T("s", value != null && _skip.Contains(value) ? "(name)" : value ?? "");
+        public override void WriteUInt16(ushort value) => T("i", value.ToString(CultureInfo.InvariantCulture));
+        public override void WriteUInt32(uint value) { if (!IsSerial(value)) T("i", value.ToString(CultureInfo.InvariantCulture)); }
+        public override void WriteUInt64(ulong value) => T("i", value.ToString(CultureInfo.InvariantCulture));
+        public override void WriteVector2d(Vector2d value) => T("v2", D(value.X) + "," + D(value.Y));
+        public override void WriteVector3d(Vector3d value) => T("v3", D(value.X) + "," + D(value.Y) + "," + D(value.Z));
+
+        private static InvalidDataException NoReads() => new InvalidDataException("The look filer only writes.");
+        public override IntPtr ReadAddress() => throw NoReads();
+        public override byte[] ReadBinaryChunk() => throw NoReads();
+        public override bool ReadBoolean() => throw NoReads();
+        public override byte ReadByte() => throw NoReads();
+        public override void ReadBytes(byte[] value) => throw NoReads();
+        public override double ReadDouble() => throw NoReads();
+        public override Handle ReadHandle() => throw NoReads();
+        public override ObjectId ReadHardOwnershipId() => throw NoReads();
+        public override ObjectId ReadHardPointerId() => throw NoReads();
+        public override short ReadInt16() => throw NoReads();
+        public override int ReadInt32() => throw NoReads();
+        public override long ReadInt64() => throw NoReads();
+        public override Point2d ReadPoint2d() => throw NoReads();
+        public override Point3d ReadPoint3d() => throw NoReads();
+        public override Scale3d ReadScale3d() => throw NoReads();
+        public override ObjectId ReadSoftOwnershipId() => throw NoReads();
+        public override ObjectId ReadSoftPointerId() => throw NoReads();
+        public override string ReadString() => throw NoReads();
+        public override ushort ReadUInt16() => throw NoReads();
+        public override uint ReadUInt32() => throw NoReads();
+        public override ulong ReadUInt64() => throw NoReads();
+        public override Vector2d ReadVector2d() => throw NoReads();
+        public override Vector3d ReadVector3d() => throw NoReads();
+    }
+}

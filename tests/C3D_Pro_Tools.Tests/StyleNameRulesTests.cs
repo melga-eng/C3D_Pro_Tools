@@ -97,7 +97,8 @@ namespace C3DProTools.Tests
             Assert.Contains(found, f => f.Prefix == "JCB_" && f.Suggested && !f.IsTarget && f.Styles == 2);
             Assert.Contains(found, f => f.Prefix == "FCC_" && f.Suggested && !f.IsTarget && f.Styles == 2);
             Assert.Contains(found, f => f.Prefix == "JAC-" && f.Suggested && !f.IsTarget && f.Styles == 2);
-            Assert.Contains(found, f => f.Prefix == "JCB " && f.Suggested && !f.IsTarget && f.Styles == 2);
+            // Listed, not ticked: a capital code before a space is also how Civil 3D's own names start (PI, EG, FG, LDT).
+            Assert.Contains(found, f => f.Prefix == "JCB " && !f.Suggested && !f.IsTarget && f.Styles == 2);
             Assert.Contains(found, f => f.Prefix == StyleNameRules.BoundXref && f.Suggested && !f.IsTarget && f.Styles == 1);
             Assert.Contains(found, f => f.Prefix == StyleNameRules.DrawingNumber && f.Suggested && !f.IsTarget && f.Styles == 1);
 
@@ -108,6 +109,16 @@ namespace C3DProTools.Tests
 
             Assert.DoesNotContain(found, f => f.Prefix == "PRO_");
             Assert.DoesNotContain(found, f => f.Prefix == "$");
+        }
+
+        [Fact]
+        public void FindPrefixesDoesNotSuggestCivilDefaultNamesBeforeASpace()
+        {
+            var styles = new[] { Entry("PI Point"), Entry("PI Index-PI E.N.-Above"), Entry("EG Elevations"), Entry("EG Section Labels"),
+                Entry("LDT Sections"), Entry("LDT EG Elevation") };
+            List<FoundPrefix> found = StyleNameRules.FindPrefixes(styles, target: "KSIA_", minStyles: 2);
+            Assert.Equal(3, found.Count);
+            Assert.All(found, f => Assert.False(f.Suggested));
         }
 
         [Fact]

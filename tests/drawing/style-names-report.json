@@ -1,0 +1,4 @@
+{
+  "Rule": { "Remove": ["JCB_", "FCC_"], "NewPrefix": "KSIA_", "WhenDifferent": "KeepWithSuffix", "Suffix": "_Copy" },
+  "Apply": false
+}

@@ -154,7 +154,9 @@ namespace C3DProTools.Features.Standards
                     Kinds = items.Select(i => i.Category).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
                     Examples = items.Select(i => i.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList(),
                     IsTarget = isTarget,
-                    Suggested = !isTarget && (marker || CompanyCode.IsMatch(token))
+                    // A code before a space is listed but not ticked: Civil 3D's own names start so ("PI Point", "EG Elevations",
+                    // "LDT Sections", seen on Test.dwg 2026-12-02). Company prefixes are joined with _ or -.
+                    Suggested = !isTarget && (marker || (CompanyCode.IsMatch(token) && !text.EndsWith(" ", StringComparison.Ordinal)))
                 });
             }
             return found.OrderByDescending(f => f.IsTarget ? -1 : f.Styles).ThenBy(f => f.Prefix, StringComparer.OrdinalIgnoreCase).ToList();
