@@ -81,6 +81,7 @@ namespace C3DProTools
             RibbonPanelSource model = new RibbonPanelSource { Title = "Model" };
             customTab.Panels.Add(new RibbonPanel { Source = model });
             model.Items.Add(Large("Network\nEditor", "NetworkEditor ", "Split, merge, swap, fit and rim tools for pipe networks."));
+            model.Items.Add(Large("Split\nPipe", "C3DPROSPLIT ", "Select a pipe, pick the split points on it, Enter: the pipe is split there (ducts with no part family too). Then the next pipe, or Enter to end."));
             model.Items.Add(Large("Network\nOrganizer", "NetworkOrganizer ", "Organize parts and networks."));
             model.Items.Add(Large("Networks from\nFeature Lines", "NetworkFromFeatureLines ", "Build pipe networks from feature lines."));
             model.Items.Add(Large("Profile &\nCover Designer", "ProfileCoverDesigner ", "Set pipe levels along a route for cover, slope and clearances."));

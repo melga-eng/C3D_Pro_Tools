@@ -60,7 +60,9 @@ Tests always run on copies.
 1. **Style Names** (your request 2026-12-02, styles only; batch Drawing Standards not needed): prefixes found and ticked by you,
    your prefix, one style per name (the more used one kept), merge or suffix when looks differ, one drawing or many (copies).
    **Built** on `feature/style-names`: drawing tests pass (single and batch); needs the end review and your try.
-2. **Split pipe**: fix the failures and make it a command (pick the pipe, pick the split points).
+2. **Split pipe**: fix the failures and make it a command (pick the pipe, pick the split points). **Built** on `feature/split-pipe`
+   (2026-12-02): `C3DPROSPLIT` and a ribbon button; ducts with no family, curved pipes and the moving neighbour pipe fixed; drawing test
+   passes on a TEST DRAWING copy. Needs the end review and your try.
 3. **Property Sets**: a window instead of typed options, and the IFC export checked.
 
 NWC Organizer: in use, you report what shows up. Public release 1.1 (tasks 2 to 6) on hold until the tool's direction is
@@ -83,7 +85,7 @@ clearer. Team (2026-12-02): Antigravity takes the end reviews and builds/tests o
   combined models); only MET Systems JCB (23 tests) has no model.
 
 - Split pipe (your report 2026-11-30): fails sometimes, you suspect pipes whose part list is not in the drawing. And you want it as
-  a command: run it, pick the pipe, pick the split points, done. Not started.
+  a command: run it, pick the pipe, pick the split points, done. Built 2026-12-02 (see Now, item 2).
 
 - Missing tests in NWC Organizer NWFs (found 2026-11-30, before the model check): 252 of 725 tests per build are skipped because NWC Organizer only puts whole model files in tests, matched by file name. Existing utilities (wet, dry, fuel, unknown), enabling works, pavement and MET Systems JCB sit inside combined models (Enabling Works As-Built.nwd, GEO 000066.nwd) or are not in the NWF, so nothing is clashed against them. Fixed by the NWC Organizer rebuild (2026-12-01): sets search inside the models (source file), so on the copy 726 of 749 tests are made; only MET Systems JCB (no model) is missing.
 
