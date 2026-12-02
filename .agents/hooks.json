@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .agents/hooks/allow-project-commands.ps1",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File hooks/allow-project-commands.ps1",
             "timeout": 15
           }
         ]
