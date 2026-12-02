@@ -406,21 +406,21 @@ namespace C3DProTools
                         // Reconnecting an end re-solves its structure, which can move the other pipes on it (0.75 m seen on
                         // the user's 501 drawing); breaking a curved pipe borrows a structure. Everything else is put back.
                         NetworkPlaces places = NetworkPlaces.Take(t, net, plan.PipeId);
+                        Point3d start = pipe.StartPoint, end = pipe.EndPoint;
+                        ObjectId startStructure = pipe.StartStructureId, endStructure = pipe.EndStructureId;
+                        int firstNew = c.NewIds.Count;
                         if (plan.Curved)
                         {
                             SplitCurved(t, net, pipe, plan, addStructures, structureFamilyId, structureSizeId, surface, c);
                             places.Restore(t);
+                            CheckPieces(t, pipe, c.NewIds.Skip(firstNew).ToList(), start, end, startStructure, endStructure, addStructures);
                             return;
                         }
 
                         ObjectId familyId = pipe.PartFamilyId, sizeId = PipePartCatalog.SizeIdOf(t, pipe);
-                        Point3d start = pipe.StartPoint, end = pipe.EndPoint;
-                        ObjectId endStructure = pipe.EndStructureId;
-                        if (!endStructure.IsNull) pipe.Disconnect(ConnectorPositionType.End);
-                        pipe.EndPoint = plan.Points[0];
-                        if (!pipe.StartPoint.IsEqualTo(start)) pipe.StartPoint = start;
-
-                        Pipe previous = pipe;
+                        // Every new piece is made first, while the pipe is still whole and before any structure is added: a
+                        // piece copied from the pipe borrows a structure of the network, never one of the new pieces' (review 1).
+                        List<Pipe> pieces = new List<Pipe>();
                         for (int i = 0; i < plan.Points.Count; i++)
                         {
                             Point3d a = plan.Points[i], b = i + 1 < plan.Points.Count ? plan.Points[i + 1] : end;
@@ -437,13 +437,27 @@ namespace C3DProTools
                                 throw new InvalidOperationException($"its part has no family, and network {net.Name} has no structure to make a new piece with.");
                             piece.StyleId = pipe.StyleId;
                             piece.Layer = pipe.Layer;
+                            if (!piece.StartPoint.IsEqualTo(a)) piece.StartPoint = a;
+                            if (!piece.EndPoint.IsEqualTo(b)) piece.EndPoint = b;
                             c.Created++;
                             c.NewIds.Add(newId);
-                            if (addStructures) JoinAtStructure(t, net, previous, piece, a, Math.Atan2(end.Y - start.Y, end.X - start.X), structureFamilyId, structureSizeId, surface, c, ed);
-                            previous = piece;
+                            pieces.Add(piece);
+                        }
+                        // Then the pipe becomes the first piece: its end connection moves to the last piece.
+                        pipe = (Pipe)t.GetObject(plan.PipeId, OpenMode.ForWrite);
+                        if (!pipe.EndStructureId.IsNull) pipe.Disconnect(ConnectorPositionType.End);
+                        pipe.EndPoint = plan.Points[0];
+                        if (!pipe.StartPoint.IsEqualTo(start)) pipe.StartPoint = start;
+                        if (!startStructure.IsNull && pipe.StartStructureId != startStructure) ConnectOrThrow(pipe, ConnectorPositionType.Start, startStructure);
+                        Pipe previous = pipe;
+                        for (int i = 0; i < pieces.Count; i++)
+                        {
+                            if (addStructures) JoinAtStructure(t, net, previous, pieces[i], plan.Points[i], Math.Atan2(end.Y - start.Y, end.X - start.X), structureFamilyId, structureSizeId, surface, c, ed);
+                            previous = pieces[i];
                         }
                         if (!endStructure.IsNull) ConnectOrThrow(previous, ConnectorPositionType.End, endStructure);
                         places.Restore(t);
+                        CheckPieces(t, pipe, pieces.Select(x => x.ObjectId).ToList(), start, end, startStructure, endStructure, addStructures);
                         c.Done++;
                     });
                 }
@@ -546,19 +560,50 @@ namespace C3DProTools
         }
 
         /// <summary>
+        /// The split's result, checked before it is kept (review findings 1 to 3): the pieces run end to end from the old start to
+        /// the old end, the first keeps the old start connection and the last the old end connection, and each joint is connected
+        /// to a structure exactly when structures were asked for. Anything else throws, so the pipe's split is undone.
+        /// </summary>
+        private static void CheckPieces(Transaction tr, Pipe first, List<ObjectId> newIds, Point3d start, Point3d end, ObjectId startStructure, ObjectId endStructure, bool structures)
+        {
+            List<Pipe> all = new List<Pipe> { first };
+            all.AddRange(newIds.Select(id => (Pipe)tr.GetObject(id, OpenMode.ForRead)));
+            const double gap = 1e-6;
+            List<Pipe> chain = new List<Pipe>();
+            Pipe next = all.FirstOrDefault(p => p.StartPoint.DistanceTo(start) < gap);
+            while (next != null)
+            {
+                chain.Add(next);
+                Point3d at = next.EndPoint;
+                next = all.FirstOrDefault(p => !chain.Contains(p) && p.StartPoint.DistanceTo(at) < gap);
+            }
+            string name = first.Name;
+            if (chain.Count != all.Count || chain[chain.Count - 1].EndPoint.DistanceTo(end) >= gap)
+                throw new InvalidOperationException($"its pieces did not end up end to end from its old start to its old end.");
+            if (chain[0].StartStructureId != startStructure) throw new PipeConnectionException($"Pipe <{name}> lost its start connection.");
+            if (chain[chain.Count - 1].EndStructureId != endStructure) throw new PipeConnectionException($"Pipe <{name}>: the end connection did not move to the last piece.");
+            for (int i = 0; i + 1 < chain.Count; i++)
+            {
+                ObjectId a = chain[i].EndStructureId, b = chain[i + 1].StartStructureId;
+                if (structures ? a.IsNull || a != b : !a.IsNull || !b.IsNull)
+                    throw new PipeConnectionException($"Pipe <{name}>: split point {i + 1} is {(structures ? "not joined by its structure" : "connected to a structure")}.");
+            }
+        }
+
+        /// <summary>
         /// Where every pipe end and structure of a network is (one pipe left out), to put back what an edit moved by itself.
         /// Structures go back first: moving one moves the pipe ends connected to it.
         /// </summary>
         private sealed class NetworkPlaces
         {
-            private readonly Dictionary<ObjectId, (Point3d s, Point3d e)> _pipes = new Dictionary<ObjectId, (Point3d, Point3d)>();
+            private readonly Dictionary<ObjectId, (Point3d s, Point3d e, ObjectId ss, ObjectId es, double length)> _pipes = new Dictionary<ObjectId, (Point3d, Point3d, ObjectId, ObjectId, double)>();
             private readonly Dictionary<ObjectId, (Point3d at, double rotation)> _structures = new Dictionary<ObjectId, (Point3d, double)>();
 
             public static NetworkPlaces Take(Transaction tr, Network network, ObjectId leaveOut)
             {
                 NetworkPlaces p = new NetworkPlaces();
                 foreach (ObjectId id in network.GetPipeIds().Live())
-                    if (id != leaveOut && tr.GetObject(id, OpenMode.ForRead) is Pipe pipe) p._pipes[id] = (pipe.StartPoint, pipe.EndPoint);
+                    if (id != leaveOut && tr.GetObject(id, OpenMode.ForRead) is Pipe pipe) p._pipes[id] = (pipe.StartPoint, pipe.EndPoint, pipe.StartStructureId, pipe.EndStructureId, pipe.Length2D);
                 foreach (ObjectId id in network.GetStructureIds().Live())
                     if (tr.GetObject(id, OpenMode.ForRead) is Structure st) p._structures[id] = (st.Location, st.Rotation);
                 return p;
@@ -575,17 +620,24 @@ namespace C3DProTools
                     st.Location = kv.Value.at;
                     st.Rotation = kv.Value.rotation;
                 }
-                foreach (KeyValuePair<ObjectId, (Point3d s, Point3d e)> kv in _pipes)
+                foreach (var kv in _pipes)
                 {
-                    if (kv.Key.IsErased) continue;
+                    if (kv.Key.IsErased) throw new InvalidOperationException("another pipe of the network was removed by Civil 3D.");
                     Pipe pipe = (Pipe)tr.GetObject(kv.Key, OpenMode.ForRead);
-                    if (pipe.StartPoint.IsEqualTo(kv.Value.s) && pipe.EndPoint.IsEqualTo(kv.Value.e)) continue;
-                    pipe.UpgradeOpen();
-                    pipe.StartPoint = kv.Value.s;
-                    pipe.EndPoint = kv.Value.e;
-                    if (!pipe.StartPoint.IsEqualTo(kv.Value.s)) pipe.StartPoint = kv.Value.s;
-                    if (!pipe.EndPoint.IsEqualTo(kv.Value.e) || !pipe.StartPoint.IsEqualTo(kv.Value.s))
-                        throw new InvalidOperationException($"pipe {pipe.Name} on the same structure moved and could not be put back.");
+                    if (!pipe.StartPoint.IsEqualTo(kv.Value.s) || !pipe.EndPoint.IsEqualTo(kv.Value.e))
+                    {
+                        pipe.UpgradeOpen();
+                        pipe.StartPoint = kv.Value.s;
+                        pipe.EndPoint = kv.Value.e;
+                        if (!pipe.StartPoint.IsEqualTo(kv.Value.s)) pipe.StartPoint = kv.Value.s;
+                        if (!pipe.EndPoint.IsEqualTo(kv.Value.e) || !pipe.StartPoint.IsEqualTo(kv.Value.s))
+                            throw new InvalidOperationException($"pipe {pipe.Name} on the same structure moved and could not be put back.");
+                    }
+                    // Its connections and its shape (a curved pipe's arc) are what they were (review finding 4).
+                    if (pipe.StartStructureId != kv.Value.ss || pipe.EndStructureId != kv.Value.es)
+                        throw new PipeConnectionException($"Pipe <{pipe.Name}> on the same structure lost a connection.");
+                    if (Math.Abs(pipe.Length2D - kv.Value.length) > 1e-4)
+                        throw new InvalidOperationException($"pipe {pipe.Name} on the same structure changed shape.");
                 }
             }
         }

@@ -38,6 +38,7 @@ public sealed class SplitDrawingTest
         public int NetworkPipes;
         public List<ObjectId> Pieces = new();
         public List<Point3d> Picks = new();
+        public SplitStructureChoice Structure;
         /// <summary>Every other pipe's ends and every structure's place in the network, before the split.</summary>
         public Dictionary<ObjectId, (Point3d s, Point3d e, ObjectId ss, ObjectId es)> Others = new();
         public Dictionary<ObjectId, Point3d> Structures = new();
@@ -72,7 +73,7 @@ public sealed class SplitDrawingTest
     }
 
     private static Document Doc => AcApp.DocumentManager.MdiActiveDocument;
-    private const string NoStructure = "no-structure-network";
+    private const string NoStructure = "no-structure-network", WithStructures = "with-structures";
     private static readonly List<Case> Cases = new();
 
     private static void Log(string text)
@@ -140,6 +141,33 @@ public sealed class SplitDrawingTest
                      .OrderByDescending(x => x.pipe.Length2D).First().pipe;
         Point3d at = cmd.StartPoint + (cmd.EndPoint - cmd.StartPoint) * 0.4;
         Log($"SPLIT-COMMAND-PIPE {cmd.Handle} {cmd.Name} pick {at.X:0.000},{at.Y:0.000} ({cmd.Length2D * 0.4:0.00} m from the start)");
+        // A family-less duct split with structures at the split points, copying one of its network's structures (review 1).
+        Take(WithStructures, x => !x.family && x.pipe.SubEntityType != PipeSubEntityType.Curved && x.structures > 0 && !x.pipe.StartStructureId.IsNull
+                                  && x.pipe.ObjectId != cmd.ObjectId && Cases.All(k => k.Id != x.pipe.ObjectId));
+        // Its structure: the first structure family and size of a parts list in the drawing, as the part chooser gives it.
+        Case ws = Cases.FirstOrDefault(k => k.Kind == WithStructures);
+        if (ws != null)
+        {
+            foreach (ObjectId listId in CivilDocument.GetCivilDocument(db).Styles.PartsListSet)
+            {
+                foreach (PartFamily fam in C3DProTools.PartsListTools.Families(tr, listId, Autodesk.Civil.DatabaseServices.DomainType.Structure))
+                {
+                    var size = C3DProTools.PartsListTools.ListSizes(tr, fam).FirstOrDefault();
+                    if (size.id.IsNull) continue;
+                    ws.Structure = new SplitStructureChoice(DrawingObjectRef.Of(listId.Handle.ToString()), fam.GUID ?? "", fam.Name, size.name)
+                    {
+                        PartsListName = ((Autodesk.Civil.DatabaseServices.Styles.PartsList)tr.GetObject(listId, OpenMode.ForRead)).Name,
+                        Family = DrawingObjectRef.Of(fam.ObjectId.Handle.ToString()),
+                        Size = DrawingObjectRef.Of(size.id.Handle.ToString()),
+                        Dimensions = size.values.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value)
+                    };
+                    Log($"SPLIT-STRUCTURE {fam.Name} {size.name} from {ws.Structure.PartsListName}");
+                    break;
+                }
+                if (ws.Structure != null) break;
+            }
+            if (ws.Structure == null) { Cases.Remove(ws); Log("SPLIT-CASE with-structures: no structure part in any parts list"); }
+        }
         tr.Commit();
     });
 
@@ -152,7 +180,7 @@ public sealed class SplitDrawingTest
             Vector3d side = new Vector3d(-(c.E.Y - c.S.Y), c.E.X - c.S.X, 0).GetNormal() * 0.3;
             List<Point3d> picks = new() { c.S + (c.E - c.S) / 3 + side, c.S + (c.E - c.S) * 2 / 3 + side };
             c.Picks = picks;
-            SplitResult r = SplitCommand.SplitAt(Doc, c.Id, picks, out SplitPreview preview);
+            SplitResult r = SplitCommand.SplitAt(Doc, c.Id, picks, out SplitPreview preview, c.Structure);
             string report = SplitCommand.Report(Doc.Database, preview, r).Trim();
             Log(report);
             if (c.Kind == NoStructure)
@@ -203,7 +231,10 @@ public sealed class SplitDrawingTest
             Require(chain[0].StartStructureId == c.Ss, "the start structure connection was lost");
             Require(chain[^1].EndStructureId == c.Es, "the end structure connection did not move to the last piece");
             for (int i = 0; i + 1 < chain.Count; i++)
-                Require(chain[i].EndStructureId.IsNull && chain[i + 1].StartStructureId.IsNull, "a split point is connected to a structure (none asked)");
+                Require(c.Kind == WithStructures
+                    ? !chain[i].EndStructureId.IsNull && chain[i].EndStructureId == chain[i + 1].StartStructureId && !c.Structures.ContainsKey(chain[i].EndStructureId)
+                    : chain[i].EndStructureId.IsNull && chain[i + 1].StartStructureId.IsNull,
+                    c.Kind == WithStructures ? $"split point {i + 1} is not joined by a new structure" : "a split point is connected to a structure (none asked)");
             Unmoved(tr, c);
             if (!c.Curved)
             {

@@ -63,7 +63,7 @@ namespace C3DProTools.Features.Networks.Civil3D
         /// Splits one pipe at the points (each taken to the nearest point on the pipe), as the command does after its prompts.
         /// Null when nothing could be split; the preview then says why.
         /// </summary>
-        internal static SplitResult SplitAt(Document doc, ObjectId pipeId, IList<Point3d> picks, out SplitPreview preview)
+        internal static SplitResult SplitAt(Document doc, ObjectId pipeId, IList<Point3d> picks, out SplitPreview preview, SplitStructureChoice structure = null)
         {
             ISplitOperation op = new SplitWorkflow(new SplitCivil3DAccess());
             SplitRequest request = new SplitRequest
@@ -73,7 +73,8 @@ namespace C3DProTools.Features.Networks.Civil3D
                 Pipes = new[] { DrawingRefs3D.Ref(pipeId) },
                 Picks = picks.Select(DrawingRefs3D.Point).ToList(),
                 // Only the chosen pipe can be split, so a point is taken to it from wherever it was picked near it.
-                PickTolerance = SplitLimits.MaxPickTolerance
+                PickTolerance = SplitLimits.MaxPickTolerance,
+                Structure = structure
             };
             preview = op.Preview(request, CancellationToken.None);
             if (preview.Status != OperationStatus.Succeeded || preview.Items.Count == 0) return null;
