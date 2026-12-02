@@ -569,7 +569,36 @@ namespace C3DProTools
             // Its box is the cell and it fills it (review finding: a triangle has the tile's box but half its area).
             double area;
             try { area = h.Area; } catch (Exception) { area = 0; }
-            return Features.Sheets.Application.KeyMapGeometry.Covers(Box(h), cell, s.MapPitch) && area >= 0.9 * s.MapPitch.dx * s.MapPitch.dy;
+            return Features.Sheets.Application.KeyMapGeometry.Covers(Box(h), cell, s.MapPitch) && area >= 0.9 * s.MapPitch.dx * s.MapPitch.dy && PatternFillsBox(h);
+        }
+
+        /// <summary>
+        /// True when the hatch's drawn pattern reaches both halves of its box (above and below its diagonal). A key map hatch made
+        /// before 2026-12-02 could have the right outline but its pattern only over the triangle of three corners (your tile 145).
+        /// A hatch with no pattern lines to read (solid fill) counts as filling.
+        /// </summary>
+        private static bool PatternFillsBox(Hatch h)
+        {
+            var (minX, minY, maxX, maxY) = Box(h);
+            double w = maxX - minX, ht = maxY - minY;
+            if (w <= 0 || ht <= 0) return true;
+            var pieces = new DBObjectCollection();
+            try { h.Explode(pieces); }
+            catch (Exception probe) when (C3DProLogger.IsProbeFailure(probe)) { return true; }
+            bool above = false, below = false, any = false;
+            foreach (DBObject o in pieces)
+            {
+                if (o is Line l)
+                {
+                    any = true;
+                    Point3d m = l.StartPoint + (l.EndPoint - l.StartPoint) / 2;
+                    double side = (m.X - minX) * ht - (m.Y - minY) * w;
+                    if (side < -0.05 * w * ht) above = true;
+                    if (side > 0.05 * w * ht) below = true;
+                }
+                o.Dispose();
+            }
+            return !any || (above && below);
         }
 
         /// <summary>
@@ -594,9 +623,13 @@ namespace C3DProTools
             look.ApplyTo(h);
             btr.AppendEntity(h);
             tr.AddNewlyCreatedDBObject(h, true);
-            // Four corners (a repeated first corner gives eInvalidInput); the loop closes by itself.
-            var pts = new Point2dCollection { new Point2d(cell.minX, cell.minY), new Point2d(cell.maxX, cell.minY), new Point2d(cell.maxX, cell.maxY), new Point2d(cell.minX, cell.maxY) };
-            h.AppendLoop(HatchLoopTypes.External | HatchLoopTypes.Polyline, pts, new DoubleCollection(new double[] { 0, 0, 0, 0 }));
+            // Four line edges, closed. Four polyline corners left the closing edge to AutoCAD, and the first fill was only the
+            // triangle of the first three corners until a grip edit rebuilt it (your report 2026-12-02, tile 145).
+            var corners = new[] { new Point2d(cell.minX, cell.minY), new Point2d(cell.maxX, cell.minY), new Point2d(cell.maxX, cell.maxY), new Point2d(cell.minX, cell.maxY) };
+            var edges = new Curve2dCollection();
+            var types = new IntegerCollection();
+            for (int i = 0; i < 4; i++) { edges.Add(new LineSegment2d(corners[i], corners[(i + 1) % 4])); types.Add(1); }   // 1 = line
+            h.AppendLoop(HatchLoopTypes.External, edges, types);
             h.EvaluateHatch(true);
             foreach (ObjectId old in s.MapHatchIds.Where(id => !id.IsErased)) tr.GetObject(old, OpenMode.ForWrite).Erase();
             s.MapHatchIds.Clear();
