@@ -120,12 +120,22 @@ namespace C3DProTools
                     {
                         List<SheetRecord> sheets = SheetManager.Read(tr, doc.Database, p);
                         int parts = sheets.Count(s => s.IsPart), withTile = sheets.Count(s => s.Tile.Length > 0);
+                        var tileParts = SheetManager.TileParts(p.TilesDrawing, out _);
+                        string View(SheetRecord s)
+                        {
+                            if (tileParts == null || s.ViewOutline == null) return "";
+                            var c = Features.Sheets.Application.TileCoverage.Best(s.ViewOutline, tileParts);
+                            var sides = SheetManager.NeighbourSides(sheets, s, p);
+                            string around = sides == null ? "" : ", beside it " + (sides.Count == 0 ? "none" : string.Join(" ", sides.OrderBy(k => "RLUD".IndexOf(k.Key)).Select(k => k.Key + " " + string.Join("/", k.Value.Select(n => n.TilePart)))));
+                            return (c == null ? ", view shows no tile part" : $", view shows {c.Best.Name} {c.Share:P0}" + (c.Second != null ? $" ({c.Second.Name} {c.SecondShare:P0})" : "")) + around;
+                        }
                         log.AppendLine($"{sheets.Count} sheets read: {parts} tile-part plan sheets, {withTile} with a tile, {sheets.Count(s => !s.TitleBlockId.IsNull)} with a title block.");
+                        if (tileParts != null) log.AppendLine($"Tiles drawing: {tileParts.Count} tile parts ({p.TilesDrawing}).");
                         foreach (SheetRecord s in sheets.Where(s => touched.Count == 0 || touched.Contains(s.Layout)))
                             log.AppendLine($"  {s.Layout}: tab {s.Tab}, group \"{s.Group}\", tile-part \"{s.TilePart}\" ({(s.TileSource.Length > 0 ? s.TileSource : "not found")}), " +
                                            $"number \"{s.Attr(SheetManager.NumberTagOf(s, p))}\" ({SheetManager.NumberTagOf(s, p)}), title \"{s.Attr(p.SheetTitleTag)}\", " +
                                            $"match R \"{s.Attr(p.MatchRightTag)}\" L \"{s.Attr(p.MatchLeftTag)}\" U \"{s.Attr(p.MatchUpTag)}\" D \"{s.Attr(p.MatchDownTag)}\", " +
-                                           $"scale {s.ViewportScale} twist {s.Twist * 180 / System.Math.PI:0.###}°, key plan texts {s.KeyTexts.Count}, key map tiles {s.MapTiles.Count} step {s.MapPitch.dx:0.##}x{s.MapPitch.dy:0.##}, map hatches {s.MapHatchIds.Count} (marks \"{SheetManager.KeyMapTile(tr, s)}\", whole tile {SheetManager.KeyMapRight(tr, s)})" +
+                                           $"scale {s.ViewportScale} twist {s.Twist * 180 / System.Math.PI:0.###}°, key plan texts {s.KeyTexts.Count}, key map tiles {s.MapTiles.Count} step {s.MapPitch.dx:0.##}x{s.MapPitch.dy:0.##}, map hatches {s.MapHatchIds.Count} (marks \"{SheetManager.KeyMapTile(tr, s)}\", whole tile {SheetManager.KeyMapRight(tr, s)})" + View(s) +
                                            (touched.Count > 0 ? $"\n    attributes: " + string.Join("; ", s.Attributes.Select(a => $"{a.Key}={(a.Value.Length > 40 ? a.Value.Substring(0, 40) + "…" : a.Value)}")) : ""));
                         List<SheetIssue> issues = SheetManager.Check(tr, sheets, p);
                         log.AppendLine($"Checks: {issues.Count(i => !i.IsNote)} problems ({issues.Count(i => !i.IsNote && i.Fix != null)} fixable), {issues.Count(i => i.IsNote)} notes.");
