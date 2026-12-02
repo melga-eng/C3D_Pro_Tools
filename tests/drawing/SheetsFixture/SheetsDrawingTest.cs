@@ -59,9 +59,31 @@ public sealed class SheetsDrawingTest
             using DocumentLock l = Doc.LockDocument();
             using Transaction tr = Doc.Database.TransactionManager.StartTransaction();
             Before.Clear();
-            foreach (var (layout, atts, idText) in Sheets(tr, OpenMode.ForWrite).ToList())
+            // Links you made between views that do not meet (a route jump, 145-D to 146-B 320 m apart) cannot come from the
+            // views: they are kept, and Fix must leave them as they are.
+            var jumps = new HashSet<string>();
             {
-                foreach (AttributeReference a in atts) { Before[layout + "|" + a.Tag] = a.TextString; a.TextString = ""; }
+                var rx = new Regex(@"SEE DRAWING (?<n>\S+)");
+                List<C3DProTools.SheetRecord> recs = C3DProTools.SheetManager.Read(tr, Doc.Database, new C3DProTools.SheetProfile());
+                foreach (var r in recs.Where(x => x.ViewOutline != null))
+                    foreach (string tag in Tags)
+                        if (rx.Match(r.Attr(tag)) is Match m && m.Success && recs.FirstOrDefault(x => x.Layout == m.Groups["n"].Value) is C3DProTools.SheetRecord n && n.ViewOutline != null
+                            && Math.Min(r.ViewOutline.Min(q => Seg(n.ViewOutline, q)), n.ViewOutline.Min(q => Seg(r.ViewOutline, q))) > 1.0)
+                            jumps.Add(r.Layout + "|" + tag);
+            }
+            var all = Sheets(tr, OpenMode.ForWrite).ToList();
+            // XXXXX2 (139-B) lies below XXXXX1 (120-D): naming it on the right is the wrong side, and Fix must clear it.
+            string far = all.Select(x => x.layout).FirstOrDefault(n => n.EndsWith("XXXXX2")) ?? "";
+            foreach (var (layout, atts, idText) in all)
+            {
+                foreach (AttributeReference a in atts)
+                {
+                    Before[layout + "|" + a.Tag] = a.TextString;
+                    if (jumps.Contains(layout + "|" + a.Tag.ToUpperInvariant())) continue;
+                    // A wrong-side reference on the first sheet.
+                    a.TextString = layout.EndsWith("XXXXX1") && a.Tag.Equals("MATCHLINERIGHT", StringComparison.OrdinalIgnoreCase) && far.Length > 0
+                        ? "FOR CONTINUATION SEE DRAWING " + far : "";
+                }
                 if (idText != null)
                 {
                     Before[layout + "|ID"] = IdOf(idText);
@@ -73,9 +95,41 @@ public sealed class SheetsDrawingTest
                 }
             }
             tr.Commit();
+            Log($"SHEETS-JUMPS kept {jumps.Count}: {string.Join(", ", jumps)}");
             Log($"SHEETS-SCRAMBLED {Before.Count(k => !k.Key.EndsWith("|ID"))} match lines cleared, {Before.Values.Count(v => v.Length > 0 && v.StartsWith("FOR"))} had a value; {_moved} now says SHEET-139-A");
         }
         catch (Exception ex) { Log("SHEETS-FAIL (scramble): " + ex.Message); }
+    }
+
+    /// <summary>For each match line you set, how far apart the two sheets' views are in model space (0 = they meet).</summary>
+    [CommandMethod("C3DPROSHEETSGAPS", CommandFlags.Modal)]
+    public void Gaps()
+    {
+        using Transaction tr = Doc.Database.TransactionManager.StartTransaction();
+        var p = new C3DProTools.SheetProfile();
+        List<C3DProTools.SheetRecord> sheets = C3DProTools.SheetManager.Read(tr, Doc.Database, p);
+        var rx = new Regex(@"SEE DRAWING (?<n>\S+)");
+        foreach (var s in sheets.Where(x => x.ViewOutline != null))
+            foreach (string tag in Tags)
+                if (rx.Match(s.Attr(tag)) is Match m && m.Success && sheets.FirstOrDefault(x => x.Layout == m.Groups["n"].Value) is C3DProTools.SheetRecord n && n.ViewOutline != null)
+                {
+                    double gap = s.ViewOutline.Min(a => Seg(n.ViewOutline, a));
+                    gap = Math.Min(gap, n.ViewOutline.Min(b => Seg(s.ViewOutline, b)));
+                    Log($"SHEETS-GAP {s.TilePart} {tag} -> {n.TilePart}: {gap:0.00} m");
+                }
+        tr.Commit();
+    }
+
+    private static double Seg(IReadOnlyList<C3DProTools.Features.Sheets.Application.Pt> poly, C3DProTools.Features.Sheets.Application.Pt p)
+    {
+        double best = double.MaxValue;
+        for (int i = 0; i < poly.Count; i++)
+        {
+            var a = poly[i]; var b = poly[(i + 1) % poly.Count];
+            double dx = b.X - a.X, dy = b.Y - a.Y, t = Math.Max(0, Math.Min(1, ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / (dx * dx + dy * dy)));
+            best = Math.Min(best, Math.Sqrt(Math.Pow(a.X + t * dx - p.X, 2) + Math.Pow(a.Y + t * dy - p.Y, 2)));
+        }
+        return best;
     }
 
     [CommandMethod("C3DPROSHEETSVERIFY", CommandFlags.Modal)]

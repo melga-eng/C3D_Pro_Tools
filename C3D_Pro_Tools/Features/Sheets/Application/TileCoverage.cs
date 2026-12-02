@@ -62,27 +62,65 @@ namespace C3DProTools.Features.Sheets.Application
             return new Coverage(shares[0].p, shares[0].share, shares.Count > 1 ? shares[1].p : null, shares.Count > 1 ? shares[1].share : 0);
         }
 
-        /// <summary>
-        /// True when two parts share an edge (two outline corners in common, within <paramref name="tol"/>): side by side in a
-        /// tile, or across the edge of two tiles. Parts that only touch at a corner are not neighbours.
-        /// </summary>
-        public static bool Neighbours(TilePart a, TilePart b, double tol = 1.0) =>
-            a != null && b != null && !a.Name.Equals(b.Name, StringComparison.OrdinalIgnoreCase)
-            && a.Outline.Count(p => b.Outline.Any(q => Math.Abs(p.X - q.X) <= tol && Math.Abs(p.Y - q.Y) <= tol)) >= 2;
+        private static Pt Centre(IReadOnlyList<Pt> poly) => new Pt(poly.Average(p => p.X), poly.Average(p => p.Y));
 
         /// <summary>
-        /// The side of a sheet, as it is seen on paper, that the neighbour part lies on: "R", "L", "U" or "D". The model
-        /// direction from this part's centre to the neighbour's is turned by the viewport's twist (paper = model turned by it).
+        /// The sheets whose views continue this one's (your sheets 2026-12-02: a route sheet continues on the sheet whose view
+        /// meets its own, whatever tile parts they show, 145-D to 146-B). Two views are beside each other when they overlap
+        /// or touch along at least <paramref name="minShare"/> of the side they meet on (a corner touch is not enough). The side
+        /// is where the other view lies on this sheet's paper (model turned by the twist). One per side: the longest meeting.
+        /// Returns the index of the other view by side ("R", "L", "U", "D").
         /// </summary>
-        public static string Side(TilePart from, TilePart to, double twist)
+        public static Dictionary<string, int> ViewNeighbours(IReadOnlyList<Pt> mine, double twist, IList<IReadOnlyList<Pt>> others, double minShare = 0.3)
         {
-            Pt a = Centre(from.Outline), b = Centre(to.Outline);
-            double dx = b.X - a.X, dy = b.Y - a.Y;
-            double px = dx * Math.Cos(twist) - dy * Math.Sin(twist), py = dx * Math.Sin(twist) + dy * Math.Cos(twist);
-            return Math.Abs(px) >= Math.Abs(py) ? (px >= 0 ? "R" : "L") : (py >= 0 ? "U" : "D");
+            var best = new Dictionary<string, (int index, double share)>();
+            if (mine == null || mine.Count < 3) return new Dictionary<string, int>();
+            List<Pt> Paper(IEnumerable<Pt> pts) => pts.Select(p => new Pt(p.X * Math.Cos(twist) - p.Y * Math.Sin(twist), p.X * Math.Sin(twist) + p.Y * Math.Cos(twist))).ToList();
+            List<Pt> me = Paper(mine);
+            double w = me.Max(p => p.X) - me.Min(p => p.X), h = me.Max(p => p.Y) - me.Min(p => p.Y);
+            if (w <= 0 || h <= 0) return new Dictionary<string, int>();
+            Pt c = Centre(me);
+            for (int j = 0; j < others.Count; j++)
+            {
+                if (others[j] == null || others[j].Count < 3) continue;
+                List<Pt> them = Paper(others[j]);
+                // Views that only touch get a hair's width (a thousandth of this view's size) so their meeting has an area.
+                List<Pt> grown = Grow(Hull(them), 0.001 * Math.Max(w, h));
+                List<Pt> meet = Clip(me, grown);
+                if (meet.Count < 3 || Math.Abs(Area(meet)) <= 0) continue;
+                Pt o = Centre(them);
+                double dx = o.X - c.X, dy = o.Y - c.Y;
+                string side = Math.Abs(dx) >= Math.Abs(dy) ? (dx >= 0 ? "R" : "L") : (dy >= 0 ? "U" : "D");
+                double share = side == "R" || side == "L" ? (meet.Max(p => p.Y) - meet.Min(p => p.Y)) / h : (meet.Max(p => p.X) - meet.Min(p => p.X)) / w;
+                if (share < minShare) continue;
+                if (!best.TryGetValue(side, out var have) || share > have.share) best[side] = (j, share);
+            }
+            return best.ToDictionary(kv => kv.Key, kv => kv.Value.index);
         }
 
-        private static Pt Centre(IReadOnlyList<Pt> poly) => new Pt(poly.Average(p => p.X), poly.Average(p => p.Y));
+        /// <summary>The convex hull (monotone chain), counter-clockwise.</summary>
+        private static List<Pt> Hull(IReadOnlyList<Pt> pts)
+        {
+            var p = pts.Distinct().OrderBy(q => q.X).ThenBy(q => q.Y).ToList();
+            if (p.Count < 3) return p;
+            double Cross3(Pt o, Pt a, Pt b) => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+            var lower = new List<Pt>();
+            foreach (Pt q in p) { while (lower.Count >= 2 && Cross3(lower[^2], lower[^1], q) <= 0) lower.RemoveAt(lower.Count - 1); lower.Add(q); }
+            var upper = new List<Pt>();
+            for (int i = p.Count - 1; i >= 0; i--) { Pt q = p[i]; while (upper.Count >= 2 && Cross3(upper[^2], upper[^1], q) <= 0) upper.RemoveAt(upper.Count - 1); upper.Add(q); }
+            lower.RemoveAt(lower.Count - 1); upper.RemoveAt(upper.Count - 1);
+            return lower.Concat(upper).ToList();
+        }
+
+        /// <summary>A convex outline pushed out by about <paramref name="by"/> (scaled about its centre).</summary>
+        private static List<Pt> Grow(List<Pt> poly, double by)
+        {
+            if (poly.Count < 3) return poly;
+            Pt c = Centre(poly);
+            double r = poly.Min(p => Math.Sqrt((p.X - c.X) * (p.X - c.X) + (p.Y - c.Y) * (p.Y - c.Y)));
+            double k = r > 0 ? 1 + by / r : 1;
+            return poly.Select(p => new Pt(c.X + (p.X - c.X) * k, c.Y + (p.Y - c.Y) * k)).ToList();
+        }
 
         // ---------- Geometry ----------
 

@@ -61,27 +61,25 @@ namespace C3DProTools.Tests
         }
 
         [Fact]
-        public void Neighbours_AndTheirSideOnPaper_FollowTheTwist()
+        public void ViewsThatMeet_AreNeighbours_OnTheSideSeenOnPaper()
         {
-            // Tile 120 and tile 121 to its right (along the tile's long side); the view twisted so the tiles lie level on paper.
-            Pt[] next = { At(690, 0), At(1380, 0), At(1380, 544), At(690, 544) };
-            var labels = Labels().Concat(new List<(string, Pt)> { ("121-A", At(862, 408)), ("121-B", At(1207, 408)), ("121-C", At(862, 136)), ("121-D", At(1207, 136)) });
-            Dictionary<string, TilePart> parts = TileCoverage.Parts(new[] { Tile, next }, labels).ToDictionary(p => p.Name);
+            // Four sheet views along and across a turned tile, each a bit bigger than its part so they overlap; twist lays the
+            // tile level on paper. A route view further on meets the right-hand view though their parts are not side by side.
             double twist = -Turn;
-            Assert.True(TileCoverage.Neighbours(parts["120-A"], parts["120-B"]));
-            Assert.Equal("R", TileCoverage.Side(parts["120-A"], parts["120-B"], twist));
-            Assert.Equal("D", TileCoverage.Side(parts["120-A"], parts["120-C"], twist));
-            Assert.Equal("U", TileCoverage.Side(parts["120-D"], parts["120-B"], twist));
-            // Across the tiles: 120-B continues into 121-A on its right.
-            Assert.True(TileCoverage.Neighbours(parts["120-B"], parts["121-A"]));
-            Assert.Equal("R", TileCoverage.Side(parts["120-B"], parts["121-A"], twist));
-            Assert.Equal("L", TileCoverage.Side(parts["121-A"], parts["120-B"], twist));
-            // Corner to corner is not a neighbour.
-            Assert.False(TileCoverage.Neighbours(parts["120-A"], parts["120-D"]));
-            // Without the twist (paper = model), "right" is the model's east: 120-B lies up and right of 120-A, more right.
-            Assert.Equal("R", TileCoverage.Side(parts["120-A"], parts["120-B"], 0));
-            // Turned the other way round (180 degrees), right and left swap.
-            Assert.Equal("L", TileCoverage.Side(parts["120-A"], parts["120-B"], twist + Math.PI));
+            List<Pt> a = Box(-10, 262, 355, 554), b = Box(335, 262, 700, 554), c = Box(-10, -10, 355, 282), far = Box(690, 280, 1050, 560);
+            var others = new List<IReadOnlyList<Pt>> { b, c, far };
+            Dictionary<string, int> n = TileCoverage.ViewNeighbours(a, twist, others);
+            Assert.Equal(0, n["R"]);
+            Assert.Equal(1, n["D"]);
+            Assert.False(n.ContainsKey("L") || n.ContainsKey("U"));
+            // The route view meets b's right side.
+            Assert.Equal(0, TileCoverage.ViewNeighbours(b, twist, new List<IReadOnlyList<Pt>> { far })["R"]);
+            // Corner to corner (c and b) is not a neighbour.
+            Assert.Empty(TileCoverage.ViewNeighbours(c, twist, new List<IReadOnlyList<Pt>> { b }));
+            // Views that only touch (no overlap) still meet.
+            Assert.Equal(0, TileCoverage.ViewNeighbours(Box(0, 0, 100, 100), twist, new List<IReadOnlyList<Pt>> { Box(100, 0, 200, 100) })["R"]);
+            // Turned the other way round, right and left swap.
+            Assert.Equal(0, TileCoverage.ViewNeighbours(a, twist + Math.PI, others)["L"]);
         }
 
         [Fact]
