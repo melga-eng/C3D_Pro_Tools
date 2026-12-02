@@ -29,7 +29,7 @@ Every change is one UNDO step. Data references are never changed.
 |---|---|
 | **Profiles** | Profile View Tools, Profile Manager, Profile Views & TOP Fit, Profile DIMs |
 | **Standards** | Style Manager (tick styles, then Select in drawing, Zoom to, Merge, Delete), Label Style Values, Drawing Cleaner |
-| **Command line** | `C3DPROSTRAIGHTEN`: after moving manholes, select them (2 or more), Enter: the ducts between them go straight in plan, Z kept. `Report` first to see the moves; `Alignments` turns straightening the alignments on or off |
+| **Command line** | `C3DPROSPLIT` (ribbon Split Pipe): select a pipe, pick the split points on it, Enter: split there. Then the next pipe, or Enter to end. `C3DPROSTRAIGHTEN`: after moving manholes, select them (2 or more), Enter: the ducts between them go straight in plan, Z kept. `Report` first to see the moves; `Alignments` turns straightening the alignments on or off |
 | **Command Runs** | Profile Views Run, Networks Run, Labels Run: the Pro Run steps typed on the command line |
 
 Workspace Palette is in Produce.

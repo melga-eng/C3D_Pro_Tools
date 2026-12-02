@@ -1,0 +1,5 @@
+- Branch `feature/split-pipe`. New `C3DPROSPLIT` (SplitCommand.cs; ribbon Model > Split Pipe): select pipe, pick points, Enter; next pipe or Enter. Engine fixes (NetworkEditOps.ApplySplit / PlanSplitAtPoints, also used by Network Editor): family-less straight pipes split via PartCopy; curved pipes without structures break at a borrowed structure put back; NetworkPlaces puts back other pipes/structures the reconnect moved; picks projected exactly; family-less copy that is not a network member refused.
+- Checked: 1504 unit tests; `tests\drawing\split.scr` on a copy of `C:\Users\melga\Desktop\temp\TEST DRAWING.dwg` (expects in tests/drawing/SplitFixture/README.md): 3 cases split, nothing else moved, UNDO, refusal, real prompts.
+- Antigravity end review: 4 findings fixed (new pieces made before any structure is added; every split checked end to end with its connections, else undone; other pipes' connections and length checked after put-back). Test case added: family-less duct split with structures.
+- Not checked: picking on screen (markers, highlight), a live run, Networks from Feature Lines (also calls ApplySplit).
+- Not done: nothing from the request.

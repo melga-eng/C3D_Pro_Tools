@@ -36,14 +36,7 @@ namespace C3DProTools.Features.Networks.Application
                 (SplitItemPlan item, int dropped) = request.Mode == SplitMode.AtPoints ? DropClosePoints(planned) : (planned.Item, 0);
                 missed += dropped;
                 if (item.Points.Count == 0) continue;
-                // A straight pipe's new pieces are made from its part family; a pipe without one (e.g. a duct bank built by
-                // copying) cannot be split that way, so it is named here rather than failing at apply. Curved pipes are
-                // broken by Civil 3D itself and need no family.
-                if (!item.Curved && item.Snapshot?.PartFamily == null)
-                {
-                    issues.Add(OperationIssue.Warning(SplitIssueCodes.PipeWithoutFamily, $"{item.PipeName} has no part family, so its new pieces cannot be made; it is left out.", null, item.Pipe));
-                    continue;
-                }
+                // A straight pipe with no part family (duct banks) is split too: its new pieces are copies of it.
                 Dictionary<Point3, double> along = AlongOf(planned);
                 OperationIssue problem = SplitValidation.CheckItem(item, p => along.TryGetValue(p, out double d) ? d : double.NaN);
                 if (problem == null) { items.Add(item); continue; }
